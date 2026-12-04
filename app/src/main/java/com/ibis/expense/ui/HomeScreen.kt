@@ -2,13 +2,17 @@
 
 package com.ibis.expense.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -26,14 +30,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -60,7 +68,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,6 +80,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
@@ -113,6 +122,7 @@ fun HomeScreen(
     val query = vm.searchQuery.collectAsState().value
     val filter by vm.recordFilter.collectAsState()
     var showFilters by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
     val accountBalances by vm.accountBalances.collectAsState()
     val categories by vm.categoriesState.collectAsState()
     val emoji = remember(categories) { categories.associate { it.name to it.emoji } }
@@ -142,26 +152,35 @@ fun HomeScreen(
             vm.acknowledgeSavedRecord()
         }
     }
+    if (searchOpen) {
+        BackHandler { searchOpen = false }
+    }
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("账本") },
-                actions = {
-                    IconButton(onClick = onSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "设置")
-                    }
+            Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+                CompactLedgerHeader(
+                    searchOpen = searchOpen,
+                    filterActive = filter.isActive || query.isNotBlank(),
+                    onToggleSearch = { searchOpen = !searchOpen },
+                    onSettings = onSettings
+                )
+                AnimatedVisibility(
+                    visible = searchOpen,
+                    enter = expandVertically(animationSpec = tween(220)) + fadeIn(tween(220)),
+                    exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(180))
+                ) {
+                    SearchPanel(
+                        value = query,
+                        onValueChange = vm::setSearchQuery,
+                        filter = filter,
+                        onOpenFilters = { showFilters = true },
+                        onClearAll = vm::clearSearchAndFilters
+                    )
                 }
-            )
+            }
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            SearchField(value = query, onValueChange = vm::setSearchQuery)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { showFilters = true }) { Text(if (filter.isActive) "✓ 筛选已应用" else "筛选") }
-                if (query.isNotBlank() || filter.isActive) {
-                    TextButton(onClick = vm::clearSearchAndFilters) { Text("清空全部条件") }
-                }
-            }
             val s = search
             if (s != null) {
                 SearchResults(
@@ -329,34 +348,98 @@ private fun AccountCard(method: String, cents: Long?, modifier: Modifier, onClic
 }
 
 @Composable
-private fun SearchField(value: String, onValueChange: (String) -> Unit) {
-    val focusManager = LocalFocusManager.current
-    TextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = Modifier
+private fun CompactLedgerHeader(
+    searchOpen: Boolean,
+    filterActive: Boolean,
+    onToggleSearch: () -> Unit,
+    onSettings: () -> Unit
+) {
+    Row(
+        Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(24.dp),
-        singleLine = true,
-        placeholder = { Text("搜索：日期 / 备注 / 金额，空格组合") },
-        leadingIcon = { Icon(Icons.Default.Search, contentDescription = "搜索") },
-        trailingIcon = {
-            if (value.isNotEmpty()) {
-                IconButton(onClick = { onValueChange("") }) {
-                    Icon(Icons.Default.Close, contentDescription = "清空")
-                }
-            }
-        },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent
+            .heightIn(min = 48.dp)
+            .padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "账本",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
         )
-    )
+        if (filterActive) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "· 筛选中",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onToggleSearch) {
+            Icon(
+                if (searchOpen) Icons.Default.Close else Icons.Default.Search,
+                contentDescription = if (searchOpen) "收起搜索" else "搜索"
+            )
+        }
+        IconButton(onClick = onSettings) {
+            Icon(Icons.Default.Settings, contentDescription = "设置")
+        }
+    }
+}
+
+@Composable
+private fun SearchPanel(
+    value: String,
+    onValueChange: (String) -> Unit,
+    filter: RecordFilter,
+    onOpenFilters: () -> Unit,
+    onClearAll: () -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 8.dp)
+    ) {
+        TextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester),
+            shape = RoundedCornerShape(24.dp),
+            singleLine = true,
+            placeholder = { Text("搜索：日期 / 备注 / 金额，空格组合") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = { onValueChange("") }) {
+                        Icon(Icons.Default.Close, contentDescription = "清空")
+                    }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent
+            )
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onOpenFilters) {
+                Text(if (filter.isActive) "✓ 筛选已应用" else "筛选")
+            }
+            if (value.isNotBlank() || filter.isActive) {
+                TextButton(onClick = onClearAll) { Text("清空全部条件") }
+            }
+        }
+    }
 }
 
 @Composable

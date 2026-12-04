@@ -1,5 +1,5 @@
 {
-  "version": "0.12.4",
-  "notes": "快捷模板和周期记账条改成「分类图标 + 备注」的紧凑样式，一屏能看到更多；快捷模板支持长按拖动排序（跟手动画），松手即保存顺序，拖到右侧可删除。",
-  "apkUrl": "https://gcore.jsdelivr.net/gh/Ibis919/ExpenseTracker@v0.12.4/apk/latest.apk"
+  "version": "0.12.5",
+  "notes": "账本页顶部压成一行，只留「账本」文字与搜索、设置两个图标，一屏能多看几行流水；搜索移到右上角图标，点开时从标题栏下方向下展开，搜索框下方才是「筛选」入口。",
+  "apkUrl": "https://gcore.jsdelivr.net/gh/Ibis919/ExpenseTracker@v0.12.5/apk/latest.apk"
 }
