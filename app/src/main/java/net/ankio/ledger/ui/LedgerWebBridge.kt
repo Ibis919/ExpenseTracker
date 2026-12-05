@@ -14,7 +14,6 @@ import net.ankio.ledger.data.BillTags
 import net.ankio.ledger.data.LedgerRecord
 import net.ankio.ledger.data.LedgerAccount
 import net.ankio.ledger.data.AccountType
-import net.ankio.ledger.data.AccountBanks
 import net.ankio.ledger.data.AccountTransfers
 import net.ankio.ledger.data.AccountTransfer
 import net.ankio.ledger.data.AccountDetailReadView
@@ -30,6 +29,15 @@ import kotlinx.coroutines.launch
 /** Exposed only to the packaged ledger page; native storage remains the source of truth. */
 class LedgerWebBridge(private val activity: MainActivity) {
     private val app get() = activity.ledger
+
+    @JavascriptInterface
+    fun importLegacyLedger() = onMain { activity.localDocuments.pickLegacy() }
+
+    @JavascriptInterface
+    fun showLegacyArchive() = onMain { activity.localDocuments.showArchive() }
+
+    @JavascriptInterface
+    fun saveInstalledApk() = onMain { activity.localDocuments.pickApkTarget() }
 
     @JavascriptInterface
     fun snapshot(): String = buildSnapshot().toString()
@@ -200,9 +208,6 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("pendingDeletion",app.store.pendingDeletion()?.let { JSONObject().put("id",it.id).put("expiresAt",it.expiresAt) }?:JSONObject.NULL)
             .put("records", records).put("recognitionTasks",tasks).put("channels", channels)
             .put("accounts", accounts).put("customCategories", custom)
-            .put("bankOptions",JSONArray().apply { AccountBanks.entries.forEach {
-                put(JSONObject().put("kind",it.kind).put("label",it.label).put("icon",it.icon))
-            } })
             .put("captureHealth",app.captureHealth.snapshot())
             .put("automationRunning", net.ankio.ledger.capture.CaptureRuntime.running && net.ankio.ledger.capture.ScreenCaptureService.current != null)
             .put("wechatAutoConsented",app.channels.wechatAutoConsented())
@@ -445,8 +450,8 @@ class LedgerWebBridge(private val activity: MainActivity) {
         val cents = magnitude?.let { if(amount.startsWith("-"))-it else it } ?: throw InvalidInput("账户余额无效或过大")
         val kind = string(input, "kind", 16)
         checkInput(kind in LedgerAccount.KINDS, "账户图标类型无效")
-        val name=enteredName.ifBlank { AccountBanks.entries.firstOrNull { it.kind==kind }?.label ?: when(kind) {
-            "bank"->"银行卡";"alipay"->"支付宝";"wechat"->"微信";"cash"->"现金";else->"其他账户"
+        val name=enteredName.ifBlank { when(kind) {
+            "alipay"->"支付宝";"wechat"->"微信";"cash"->"现金";else->"其他账户"
         } }
         val type = when (string(input, "type", 16)) {
             "ASSET" -> AccountType.ASSET
@@ -456,6 +461,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
         val saved = synchronized(app.store) {
             val original = if (id == 0L) null else (app.store.getAccount(id)
                 ?: throw InvalidInput("账户已不存在，请刷新后重试"))
+            checkInput(kind in LedgerAccount.EDITABLE_KINDS || original?.kind == kind, "请选择微信、支付宝、现金或自定义账户")
             val db=app.store.writableDatabase;db.beginTransaction()
             try {
                 val account=app.store.saveAccount((original ?: LedgerAccount(name = name, amountCents = cents)).copy(
@@ -655,10 +661,10 @@ class LedgerWebBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun setScreenshotRetention(days:Int):String = try {
-        checkInput(days in setOf(7,30,90,0),"截图保留期限无效")
-        app.screenshots.setRetentionDays(days)
-        app.screenshots.cleanup()
-        JSONObject().put("ok",true).put("storage",app.screenshots.stats()).toString()
+        checkInput(days in 0..1,"截图保留期限无效")
+        val storage=app.screenshots.setRetentionDays(days)
+        app.changed()
+        JSONObject().put("ok",true).put("storage",storage).toString()
     } catch(_:Exception) { failure("无法更新截图保留设置").toString() }
 
     @JavascriptInterface

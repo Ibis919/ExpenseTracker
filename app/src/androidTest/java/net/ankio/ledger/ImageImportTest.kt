@@ -55,9 +55,9 @@ class ImageImportTest {
             assertTrue(state.toString(),state is ImageImportState.Finished)
             val result = (state as ImageImportState.Finished).result as IngestResult.Saved
             assertEquals(2850L,app.store.get(result.record.id)!!.bill.amountCents)
-            assertTrue(importer.previewBytes!!.isNotEmpty()); assertEquals(1,calls)
-            assertArrayEquals(submitted, importer.previewBytes)
-            assertArrayEquals(submitted, app.store.screenshot(result.record.id))
+            assertTrue(submitted!!.isNotEmpty());assertEquals(1,calls)
+            withTimeout(2000) { while(importer.previewBytes!=null) delay(10) }
+            assertNull(app.store.screenshot(result.record.id));assertTrue(file.isFile)
         } finally {
             importer.cancel(); app.store.all().filter { it.uid !in before }.forEach { app.store.delete(it.id) }
             app.recognitionSession.invalidate(); file.delete()

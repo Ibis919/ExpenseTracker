@@ -130,9 +130,6 @@ internal class ResultColors(private val context:Context) {
             val asset=if(kind=="alipay")"alipay-square.png" else "$kind.png"
             context.assets.open("web/payment-brands/$asset").use {android.graphics.drawable.Drawable.createFromStream(it,kind)}?.let {return it}
         }
-        net.ankio.ledger.data.AccountBanks.entries.firstOrNull {it.kind==kind}?.let {bank ->
-            runCatching {context.assets.open("web/${bank.icon}").use {android.graphics.drawable.Drawable.createFromStream(it,bank.icon)}}.getOrNull()?.let {return it}
-        }
         return object:Drawable() {
         val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=primary;style=Paint.Style.STROKE;strokeWidth=2f;strokeJoin=Paint.Join.ROUND}
         override fun draw(c:Canvas) {c.save();c.translate(bounds.left.toFloat(),bounds.top.toFloat())

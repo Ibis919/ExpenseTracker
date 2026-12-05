@@ -15,7 +15,8 @@ class ReportEvidence(private val directory:File) {
     val labels:Map<String,String> get()=attachments.associate {it.getString("uid") to it.getString("exportId")}
     private val screenshotIds:Map<String,String> get(){val a=manifest.getJSONArray("screenshots");return (0 until a.length()).associate {a.getString(it) to "S${(it+1).toString().padStart(3,'0')}"}}
     val recordAttachmentIds:Map<String,String> get(){val o=manifest.getJSONObject("recordAttachmentIds");val shots=screenshotIds;return o.keys().asSequence().associateWith {uid->listOf(o.getString(uid),shots[uid].orEmpty()).filter {it.isNotEmpty()}.joinToString("、")}}
-    fun screenshot(uid:String):ByteArray? {require(Regex("[a-f0-9-]{36}").matches(uid));return File(directory,"$uid.jpg").takeIf {it.isFile}?.readBytes()}
+    fun screenshot(uid:String):ByteArray? {require(Regex("[a-f0-9-]{36}").matches(uid));return null // Never export a frozen recognition image from an older report.
+    }
     fun attachment(uid:String):ByteArray?=attachments.firstOrNull {it.getString("uid")==uid}?.let {File(directory,it.getString("sha256")).readBytes()}
     fun writePdfBundle(report:BillReport,output:OutputStream) {
         ZipOutputStream(object:FilterOutputStream(output){override fun close(){flush()}}).use {zip->
@@ -26,14 +27,18 @@ class ReportEvidence(private val directory:File) {
         }
     }
     companion object {
+        fun clearLegacyScreenshots(cache:File) {
+            File(cache,"bill-reports").listFiles()?.filter { Regex("[a-f0-9-]{36}-evidence").matches(it.name) }?.forEach { dir ->
+                dir.listFiles()?.filter { Regex("[a-f0-9-]{36}\\.jpg").matches(it.name) }?.forEach { it.delete() }
+            }
+        }
         fun freeze(store:LedgerStore,reimbursements:ReimbursementStore,report:BillReport,directory:File):ReportEvidence=synchronized(store) {
             require(!directory.exists()&&directory.mkdirs()){ "无法创建汇总材料快照" }
             try {
-                val ids=store.activeRecordIdsByUid();var total=0L
+                var total=0L
                 val all=linkedMapOf<String,JSONObject>();val related=linkedMapOf<String,List<String>>()
                 fun checked(size:Long){total+=size;require(total<=512L*1024*1024){"此范围的材料超过 512 MB，请缩小日期范围"}}
                 report.rows.forEach {r->
-                    ids[r.uid]?.let(store::screenshot)?.let {image->checked(image.size.toLong());File(directory,"${r.uid}.jpg").writeBytes(image)}
                     val files=reimbursements.attachmentsForRecord(r.uid)
                     related[r.uid]=files.map {it.getString("uid")}
                     files.forEach {a->if(all.putIfAbsent(a.getString("uid"),a)==null){val source=reimbursements.attachmentFile(a.getString("uid"));checked(source.length());source.inputStream().use {input->File(directory,a.getString("sha256")).outputStream().use {input.copyTo(it,8192)}}}}
@@ -42,8 +47,8 @@ class ReportEvidence(private val directory:File) {
                 val labels=attachments.associate {it.getString("uid") to it.getString("exportId")}
                 val references=JSONObject();related.forEach {(uid,values)->references.put(uid,values.joinToString("、"){labels.getValue(it)})}
                 val manifest=JSONObject().put("reportToken",report.token).put("attachments",JSONArray(attachments)).put("recordAttachmentIds",references)
-                    .put("screenshots",JSONArray(report.rows.filter {File(directory,"${it.uid}.jpg").isFile}.map {it.uid}))
-                    .put("note","支付截图是支付凭证；原始票据按编号关联，内容未转换。")
+                    .put("screenshots",JSONArray())
+                    .put("note","不导出完整识别图；原始票据按编号关联，内容未转换。")
                 File(directory,"evidence.json").writeText(manifest.toString(),Charsets.UTF_8)
                 ReportEvidence(directory)
             }catch(error:Throwable){directory.listFiles()?.forEach {it.delete()};directory.delete();throw error}

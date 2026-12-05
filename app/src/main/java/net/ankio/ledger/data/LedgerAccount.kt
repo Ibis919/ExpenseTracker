@@ -28,23 +28,13 @@ data class LedgerAccount(
 
     companion object {
         const val MAX_EDITABLE_NAME_LENGTH = 20
-        val KINDS = setOf("bank", "alipay", "wechat", "cash", "custom") + AccountBanks.entries.map { it.kind }
+        val EDITABLE_KINDS = setOf("wechat", "alipay", "cash", "custom")
+        // Older Huayoupu backups can contain these opaque IDs; no new bank accounts are offered.
+        val KINDS = EDITABLE_KINDS + setOf("bank", "bank_icbc", "bank_abc", "bank_boc", "bank_ccb", "bank_bocom")
         fun nameKey(name:String):String = java.text.Normalizer.normalize(name,java.text.Normalizer.Form.NFKC)
             // SQLite's UTF-16 binding consumes a leading BOM; compare the visible stored identity.
             .trim { it.isWhitespace() || it=='\uFEFF' }.lowercase(java.util.Locale.ROOT)
     }
-}
-
-/** Stable kind values reuse the existing account/backup schema, including legacy generic cards. */
-object AccountBanks {
-    data class Bank(val kind: String, val label: String, val icon: String)
-    val entries = listOf(
-        Bank("bank_icbc", "工商银行", "banks/icbc.png"),
-        Bank("bank_abc", "农业银行", "banks/abc.png"),
-        Bank("bank_boc", "中国银行", "banks/boc.png"),
-        Bank("bank_ccb", "建设银行", "banks/ccb.png"),
-        Bank("bank_bocom", "交通银行", "banks/bocom.png"),
-    )
 }
 
 data class CustomCategory(val name: String, val direction: Direction) {

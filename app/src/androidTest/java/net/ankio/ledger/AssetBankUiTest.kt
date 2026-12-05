@@ -26,10 +26,10 @@ class AssetBankUiTest {
             ui.await("!document.querySelector('#sheet').open")
             val saved=app.store.accounts().last { it.kind=="wechat" && it.amountCents==0L }
             assertEquals("微信",saved.name)
-            for((kind,name) in listOf("bank_ccb" to "建设银行","custom" to "其他账户")) {
-                ui.run("editAccount();document.querySelector('#account-kind').value='${if(kind.startsWith("bank_"))"bank" else kind}';document.querySelector('#account-kind').dispatchEvent(new Event('change'));document.querySelector('#account-bank').value='$kind';document.querySelector('#account-bank').dispatchEvent(new Event('change'));document.querySelector('#account-amount').value='oops';document.querySelector('#account-form').requestSubmit()")
+            for ((kind,name) in listOf("cash" to "现金", "custom" to "自定义")) {
+                ui.run("editAccount();document.querySelector('[data-account-kind=$kind]').click();document.querySelector('#account-amount').value='oops';document.querySelector('#account-form').requestSubmit()")
                 ui.await("document.querySelector('#account-amount').getAttribute('aria-invalid')==='true'")
-                assertEquals(before.size+if(kind=="bank_ccb")1 else 2,app.store.accounts().size)
+                assertEquals(before.size + if (kind=="cash") 1 else 2,app.store.accounts().size)
                 ui.run("document.querySelector('#account-amount').value='12.34';document.querySelector('#account-form').requestSubmit()")
                 ui.await("!document.querySelector('#sheet').open")
                 assertEquals(name,app.store.accounts().last { it.kind==kind && it.id !in before }.name)
@@ -60,35 +60,27 @@ class AssetBankUiTest {
         }
     }
 
-    @Test fun selectedBankPersistsThroughEditorAndShowsOfflineLogo() {
+    @Test fun historicalAccountUsesGenericIconAndSavingDoesNotRewriteKindOrBalance() {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        var id=0L
+        val old=app.store.saveAccount(net.ankio.ledger.data.LedgerAccount(name="旧账合成账户",kind="bank_bocom",amountCents=12345))
         try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            val web=WebUiProbe(scenario);web.ready()
-            web.run("go('assets');document.querySelector('#add-account').click()")
-            web.await("!!document.querySelector('#account-form')")
-            web.run("document.querySelector('#account-kind').value='bank';document.querySelector('#account-kind').dispatchEvent(new Event('change'));document.querySelector('#account-bank').value='bank_bocom';document.querySelector('#account-bank').dispatchEvent(new Event('change'));document.querySelector('#account-name').value='界面测试交通卡';document.querySelector('#account-amount').value='123.45';document.querySelector('#account-form').requestSubmit()")
-            web.await("accounts.some(a=>a.name==='界面测试交通卡'&&a.kind==='bank_bocom')")
-            id=web.value("accounts.find(a=>a.name==='界面测试交通卡').id").toLong()
-            web.await("document.querySelector('[data-account=\"$id\"] .account-bank-logo')?.naturalWidth>0")
-            web.run("editAccount($id)")
-            assertEquals("bank_bocom",web.text("document.querySelector('#account-bank').value"))
-            web.await("document.querySelector('[data-account-kind=bank]').classList.contains('selected')")
-        } } finally { if(id>0)app.store.deleteAccount(id);app.changed() }
+            val web=WebUiProbe(scenario);web.ready();web.run("go('assets');editAccount(${old.id})")
+            web.await("document.querySelector('[data-account-kind=custom]').classList.contains('selected')")
+            assertEquals("true",web.value("document.getElementById('account-bank')===null"))
+            web.run("document.getElementById('account-form').requestSubmit()")
+            web.await("!document.getElementById('sheet').open")
+            assertEquals(old.kind,app.store.getAccount(old.id)!!.kind)
+            assertEquals(12345L,app.store.getAccount(old.id)!!.amountCents)
+        } } finally { app.store.deleteAccount(old.id);app.changed() }
     }
 
-    @Test fun bankSelectionIsDependentAndPreservesCustomName() {
+    @Test fun walletChoicesPreserveCustomNameAndHaveNoBankSetup() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            val web=WebUiProbe(scenario);web.ready()
-            web.run("go('assets');editAccount();document.querySelector('#account-kind').value='bank';document.querySelector('#account-kind').dispatchEvent(new Event('change'))")
-            web.await("document.querySelector('#account-bank') && !document.querySelector('#account-bank-field').hidden")
-            assertEquals("6",web.value("document.querySelector('#account-bank').options.length"))
-            web.run("document.querySelector('#account-bank').value='bank_icbc';document.querySelector('#account-bank').dispatchEvent(new Event('change'))")
-            assertEquals("工商银行",web.text("document.querySelector('#account-name').value"))
-            web.run("document.querySelector('#account-name').value='工资卡';document.querySelector('#account-bank').value='bank_ccb';document.querySelector('#account-bank').dispatchEvent(new Event('change'))")
-            assertEquals("工资卡",web.text("document.querySelector('#account-name').value"))
-            web.run("document.querySelector('#account-kind').value='cash';document.querySelector('#account-kind').dispatchEvent(new Event('change'))")
-            assertEquals("true",web.value("document.querySelector('#account-bank-field').hidden"))
+            val web=WebUiProbe(scenario);web.ready();web.run("go('assets');editAccount()")
+            assertEquals("wechat,alipay,cash,custom",web.text("Array.from(document.querySelectorAll('[data-account-kind]'),e=>e.dataset.accountKind).join(',')"))
+            web.run("document.querySelector('#account-name').value='饭卡';document.querySelector('[data-account-kind=cash]').click()")
+            assertEquals("饭卡",web.text("document.querySelector('#account-name').value"))
+            assertEquals("true",web.value("document.querySelector('#account-bank-field')===null"))
         }
     }
 

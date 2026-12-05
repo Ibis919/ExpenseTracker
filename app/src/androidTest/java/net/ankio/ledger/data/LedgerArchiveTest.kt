@@ -74,7 +74,7 @@ class LedgerArchiveTest {
         val channels=ChannelSettings(context);val enabled=channels.enabled(ChannelSettings.Channel.OCR)
         val automatic=channels.automaticEnabled();val applications=channels.selectedAutoPackages()
         val encoded=archive(source)
-        assertEquals(2,entries(encoded).keys.count { it.startsWith("images/") })
+        assertEquals(1,entries(encoded).keys.count { it.startsWith("images/") })
         LedgerArchive.read(ByteArrayInputStream(encoded),cache).use { prepared ->
             assertEquals(2,prepared.recordCount);assertFalse(prepared.legacy)
             assertEquals(2,LedgerArchive.restore(target,prepared))
@@ -82,7 +82,7 @@ class LedgerArchiveTest {
             assertEquals(setOf(original.uid,other.uid),restored.keys)
             assertEquals(account,target.accounts().single().copy(id=0))
             assertEquals(listOf(category),target.customCategories())
-            assertArrayEquals(shared,target.historyScreenshot(restored.getValue(original.uid).id,1))
+            assertNull(target.historyScreenshot(restored.getValue(original.uid).id,1))
             assertArrayEquals(icon,target.merchantIcon(restored.getValue(original.uid).id))
             target.saveEdited(restored.getValue(original.uid).copy(note="本机修改"))
             assertEquals(0,LedgerArchive.restore(target,prepared))
@@ -97,6 +97,7 @@ class LedgerArchiveTest {
         val source=store();val target=store();source.merge(listOf(record()));target.merge(listOf(record("保留账单")))
         val saved=source.all().single()
         source.restoreHistory(saved.id,listOf(RestoredCaptureHistory(RecordCaptureHistory(1,at,"payment",2250,0,"截图",true),image())))
+        source.restoreMerchantIcon(saved.id,image(8))
         LedgerArchive.read(ByteArrayInputStream(archive(source)),cache).use { prepared ->
             prepared.files.values.first().writeBytes(byteArrayOf(1,2,3))
             try { LedgerArchive.restore(target,prepared);fail("damaged attachment accepted") }
@@ -113,12 +114,13 @@ class LedgerArchiveTest {
             if(sequence==1)"payment" else "payment_supplement",2250,0,"截图$sequence",false)) }
         source.restoreHistory(saved.id,history) { image(it.entry.sequence,960,960) }
         val encoded=archive(source)
-        assertTrue(encoded.size>LedgerBackup.MAX_BYTES)
+        assertTrue(encoded.size<LedgerBackup.MAX_BYTES)
+        assertTrue(entries(encoded).keys.none { it.startsWith("images/") })
         LedgerArchive.read(ByteArrayInputStream(encoded),cache).use { prepared ->
             assertTrue(prepared.backup.histories.values.flatten().all { it.image==null })
             assertEquals(1,LedgerArchive.restore(target,prepared))
             assertEquals(8,target.captureHistory(target.all().single().id).size)
-            assertNotNull(target.historyScreenshot(target.all().single().id,8))
+            assertNull(target.historyScreenshot(target.all().single().id,8))
         }
     }
 

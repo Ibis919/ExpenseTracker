@@ -1,0 +1,85 @@
+package net.ankio.ledger.data
+
+import android.content.Context
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.SQLiteMode
+import org.robolectric.annotation.Config
+import net.ankio.ledger.core.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.UUID
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+class ScreenshotStorageHostTest {
+    private val context=RuntimeEnvironment.getApplication()
+    private val namespace="test-images-${UUID.randomUUID()}"
+    private val images=ScreenshotStore(context,namespace)
+    private val ledgerName="$namespace-ledger.db"
+    private val taskName="$namespace-task.db"
+    private var ledger=LedgerStore(context,ledgerName,images)
+    private var tasks=RecognitionTasks(context,taskName,images)
+    private val now=System.currentTimeMillis()
+
+    @After fun close() {
+        ledger.close();tasks.close();images.close()
+        context.deleteDatabase(ledgerName);context.deleteDatabase(taskName);context.deleteDatabase("$namespace.db")
+        File(context.filesDir,namespace).deleteRecursively()
+        context.getSharedPreferences("${namespace}_policy",Context.MODE_PRIVATE).edit().clear().commit()
+    }
+    private fun bill(image:ByteArray,icon:ByteArray?=null):LedgerRecord = (ledger.ingest(
+        Capture(Source.OCR,"shake:com.tencent.mm","synthetic payment",now),
+        ParsedBill(123,Direction.EXPENSE,"测试商户","购物",now,"synthetic-${UUID.randomUUID()}",true,"",true),
+        screenshot=image,merchantIcon=icon) as IngestResult.Saved).record
+
+    @Test fun taskAndBillShareOneFileAndDeletingOneReferencePreservesTheOther() {
+        images.setRetentionDays(1)
+        val bytes=byteArrayOf(1,2,3,4)
+        val id=tasks.create(Source.OCR,"shake:com.tencent.mm")
+        assertTrue(tasks.queued(id,bytes))
+        val record=bill(bytes)
+        tasks.update(id,"SUCCEEDED","已入账",record.id)
+        assertEquals(1,images.stats().getInt("count"));assertEquals(4L,images.stats().getLong("bytes"))
+        assertEquals(1,File(context.filesDir,namespace).listFiles()!!.count { it.extension=="jpg" })
+        tasks.delete(id);assertArrayEquals(bytes,ledger.screenshot(record.id))
+        ledger.delete(record.id);assertEquals(0,images.stats().getInt("count"))
+    }
+
+    @Test fun immediatelyReleaseOnlyOwnedCopiesAndKeepLedger() {
+        val input=File(requireNotNull(context.getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES)),"$namespace-picked.png")
+        val other=File(context.filesDir,"$namespace/other.jpg")
+        val image=byteArrayOf(4,5,6);val sentinel=byteArrayOf(1,2,3)
+        input.writeBytes(image);other.writeBytes(sentinel)
+        try {
+            assertEquals(0,images.retentionDays())
+            val first=tasks.create(Source.IMAGE,"synthetic");val second=tasks.create(Source.IMAGE,"synthetic")
+            tasks.prepared(first,input.readBytes());tasks.queued(second,input.readBytes())
+            val stored=File(context.filesDir,namespace).listFiles()!!.single { it != other }
+            assertArrayEquals(image,stored.readBytes())
+            val record=bill(image,sentinel)
+            tasks.update(first,"SUCCEEDED","ok",record.id)
+            assertNull(tasks.image(first));assertNull(ledger.historyScreenshot(record.id,1))
+            assertArrayEquals(image,tasks.image(second));tasks.update(second,"FAILED","synthetic")
+            assertFalse(stored.exists());assertEquals(0,images.stats().getInt("count"));assertEquals(record.bill,ledger.get(record.id)!!.bill)
+            assertArrayEquals(sentinel,ledger.merchantIcon(record.id))
+            assertArrayEquals(image,input.readBytes());assertArrayEquals(sentinel,other.readBytes())
+        } finally {input.delete();other.delete()}
+    }
+
+    @Test fun midnightAndPolicySwitchReleaseHistoryAndUndoNotActiveOwners() {
+        val midnight=java.time.ZonedDateTime.now().toLocalDate().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        images.setRetentionDays(1)
+        val image=byteArrayOf(7,8,9)
+        for(state in listOf("HISTORY","UNDO","QUEUED")) images.put(state,image,now,state)
+        images.cleanup(midnight-1);assertNotNull(images.image("UNDO"))
+        images.cleanup(midnight);assertNull(images.image("UNDO"));assertNull(images.image("HISTORY"))
+        images.put("bill",image,now,"HISTORY");images.setRetentionDays(0)
+        assertNull(images.image("bill"));assertArrayEquals(image,images.image("QUEUED"))
+        images.state("QUEUED","CANCELLED");assertEquals(0,images.stats().getInt("count"))
+    }
+}

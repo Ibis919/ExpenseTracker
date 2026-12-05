@@ -3,6 +3,6 @@ package net.ankio.ledger.capture
 import android.content.ComponentName
 import android.content.Context
 
-/** System settings and permission checks must address the manifest entry, not its base class. */
+/** Show and check the same ordinary, user-authorized service that this app declares. */
 internal fun captureServiceComponent(context: Context)=
-    ComponentName(context,com.google.android.accessibility.selecttospeak.SelectToSpeakService::class.java)
+    ComponentName(context, ScreenCaptureService::class.java)

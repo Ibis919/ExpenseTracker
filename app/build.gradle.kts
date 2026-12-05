@@ -1,4 +1,5 @@
 import org.gradle.api.tasks.PathSensitivity
+import java.util.Properties
 
 plugins { id("com.android.application"); kotlin("android") }
 
@@ -55,11 +56,12 @@ android {
     // Keep the fixed Chinese interface available even when installed on an English device.
     bundle { language { enableSplit = false } }
     defaultConfig {
-        applicationId = "net.ankio.ledger"
+        // Separate installation from both ExpenseTracker v0.13.0 and upstream Huayoupu.
+        applicationId = "com.ibis.expense.personal"
         minSdk = 30
         targetSdk = 36
-        versionCode = 120
-        versionName = "0.5.114-v6"
+        versionCode = 34
+        versionName = "0.14.0"
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
         buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
         testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
@@ -73,8 +75,22 @@ android {
     buildFeatures { buildConfig = true }
     // Every variant consumes one generated copy: no duplicate asset overlays and no source rewriting.
     sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
+    // Signing is opt-in. No keystore belongs in source control and the release never uses a debug key.
+    val signingFile = providers.environmentVariable("EXPENSE_SIGNING_PROPERTIES").orNull?.let(rootProject::file)
+    if (signingFile != null) {
+        require(signingFile.isFile) { "Signing configuration file not found" }
+        val keys = Properties().apply { signingFile.inputStream().use { load(it) } }
+        signingConfigs.create("personalRelease") {
+            fun field(name: String) = requireNotNull(keys.getProperty(name)) { "Missing signing field: $name" }
+            storeFile = signingFile.resolveSibling(field("storeFile"))
+            storePassword = field("storePassword")
+            keyAlias = field("keyAlias")
+            keyPassword = field("keyPassword")
+        }
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("personalRelease")
             isDebuggable = false
             isJniDebuggable = false
             isMinifyEnabled = true
@@ -120,4 +136,5 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("org.robolectric:robolectric:4.13")
 }

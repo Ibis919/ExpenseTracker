@@ -13,7 +13,7 @@ data class ValidatedBackup(val records: List<LedgerRecord>, val channels: Map<Ch
     val histories:Map<String,List<RestoredCaptureHistory>> = emptyMap(),
     val reimbursement: JSONObject? = null, val defaultAccountUid:String? = null,
     val channelDefaultAccounts:Map<String,String> = emptyMap(),
-    val transfers:List<AccountTransfer> = emptyList())
+    val transfers:List<AccountTransfer> = emptyList(), val legacySource:ByteArray? = null)
 
 object LedgerBackup {
     const val MAX_BYTES = 16 * 1024 * 1024
@@ -56,17 +56,13 @@ object LedgerBackup {
     fun encode(store: LedgerStore, channels: ChannelSettings): String = synchronized(store) {
         val records=store.all()
         val root=JSONObject(encode(records, channels, store.accounts(), store.customCategories(),store.defaultAccount()?.uid,store.channelDefaultAccounts(),AccountTransfers(store).list()))
+        attachLegacySource(root,store)
         val histories=JSONObject()
         val grouped=store.captureHistories()
-        var imageBytes=0L
         for(record in records) {
             val entries=JSONArray()
             for(entry in grouped[record.id].orEmpty()) {
-                val image=store.historyScreenshot(record.id,entry.sequence)
-                imageBytes+=(image?.size?:0)
-                require(imageBytes*4/3<MAX_BYTES) { "截图超过备份容量，请先调整截图保留范围" }
-                entries.put(historyJson(entry)
-                    .put("image",image?.let { android.util.Base64.encodeToString(it,android.util.Base64.NO_WRAP) }?:JSONObject.NULL))
+                entries.put(historyJson(entry))
             }
             if(entries.length()>0)histories.put(record.uid,entries)
         }
@@ -89,6 +85,7 @@ object LedgerBackup {
         var successful=false
         db.beginTransaction()
         try {
+            backup.legacySource?.let { LegacyLedgerImport.saveSource(db,it) }
             val count=store.mergeRestored(backup.records,backup.accounts,backup.categories,backup.transfers)
             if(!hadAccounts) {
                 if(backup.defaultAccountUid!=null)store.setDefaultAccount(backup.defaultAccountUid)
@@ -109,6 +106,10 @@ object LedgerBackup {
                 if(!successful || !ended) createdOriginals.forEach { check(!it.exists() || it.delete()) { "无法清理本次恢复的临时原件" } }
             }
         }
+    }
+
+    internal fun attachLegacySource(root:JSONObject, store:LedgerStore) {
+        LegacyLedgerImport.original(store.readableDatabase)?.let { root.put("legacyLedgerSource",java.util.Base64.getEncoder().encodeToString(it)) }
     }
 
     internal fun historyJson(e:RecordCaptureHistory)=JSONObject().put("sequence",e.sequence).put("at",e.at)
@@ -340,6 +341,11 @@ object LedgerBackup {
             }
         }
         val reimbursement=if(root.has("reimbursement"))ReimbursementStore.validateBackup(root.getJSONObject("reimbursement"),records) else null
-        return ValidatedBackup(records, channels, accounts, categories,histories,reimbursement,defaultAccountUid,channelDefaultAccounts,transfers)
+        val legacy = if(root.has("legacyLedgerSource")) {
+            val encoded = root.get("legacyLedgerSource") as? String ?: throw IllegalArgumentException("旧账本原件格式错误")
+            require(encoded.length <= (LegacyFormat.MAX_BYTES + 2) / 3 * 4) { "旧账本原件过大" }
+            java.util.Base64.getDecoder().decode(encoded).also { LegacyLedgerImport.read(it.inputStream()) }
+        } else null
+        return ValidatedBackup(records, channels, accounts, categories,histories,reimbursement,defaultAccountUid,channelDefaultAccounts,transfers,legacy)
     }
 }

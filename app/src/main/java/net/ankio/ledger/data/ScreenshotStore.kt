@@ -26,6 +26,10 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
     @Synchronized fun put(owner: String, image: ByteArray, createdAt: Long, state: String): String {
         require(image.isNotEmpty() && image.size <= 5 * 1024 * 1024)
         val hash = MessageDigest.getInstance("SHA-256").digest(image).joinToString("") { "%02x".format(it) }
+        val now = System.currentTimeMillis()
+        // An imported capture can have an erroneous future timestamp. Never extend its life.
+        val referenceAt = minOf(createdAt,now)
+        if (!keep(state, referenceAt, now)) { release(owner); return hash }
         val target = file(hash)
         if (!target.exists()) {
             val temporary = File.createTempFile("capture-", ".tmp", directory)
@@ -42,7 +46,7 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
                 put("hash", hash); put("bytes", image.size)
             }, SQLiteDatabase.CONFLICT_IGNORE)
             db.insertWithOnConflict("refs", null, ContentValues().apply {
-                put("owner", owner); put("hash", hash); put("created_at", createdAt); put("state", state)
+                put("owner", owner); put("hash", hash); put("created_at", referenceAt); put("state", state)
             }, SQLiteDatabase.CONFLICT_REPLACE)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
@@ -51,9 +55,10 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
     }
 
     @Synchronized fun image(owner: String): ByteArray? {
-        val hash = readableDatabase.rawQuery("SELECT hash FROM refs WHERE owner=?", arrayOf(owner)).use {
-            if (it.moveToFirst()) it.getString(0) else return null
-        }
+        val hash = readableDatabase.rawQuery("SELECT hash,state,created_at FROM refs WHERE owner=?", arrayOf(owner)).use {
+            if (!it.moveToFirst()) return null
+            if (keep(it.getString(1), it.getLong(2), System.currentTimeMillis())) it.getString(0) else null
+        } ?: run { release(owner); return null }
         val image = file(hash)
         return if (image.isFile) image.readBytes() else null
     }
@@ -90,8 +95,20 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
         MessageDigest.getInstance("SHA-256").digest(image).joinToString("") { "%02x".format(it) }
 
     @Synchronized fun state(owner: String, state: String) {
-        if (state in DISCARD) { release(owner); return }
+        val now = System.currentTimeMillis()
+        if (!keep(state, now, now)) { release(owner); return }
+        // Start retention at completion, but never renew a history reference on open/undo.
+        if (state !in RecognitionImagePolicy.active) writableDatabase.execSQL("UPDATE refs SET created_at=? WHERE owner=? AND state IN ($ACTIVE_SQL)", arrayOf<Any>(now,owner))
         writableDatabase.update("refs", ContentValues().apply { put("state", state) }, "owner=?", arrayOf(owner))
+    }
+    @Synchronized internal fun reconcileTasks(prefix:String,status:(Long)->String?) {
+        val owners=readableDatabase.rawQuery("SELECT owner,state FROM refs WHERE substr(owner,1,?)=?",arrayOf(prefix.length.toString(),prefix)).use { c ->
+            buildList { while(c.moveToNext())add(c.getString(0) to c.getString(1)) }
+        }
+        for ((owner,saved) in owners) {
+            val actual=owner.removePrefix(prefix).toLongOrNull()?.let(status)
+            if(actual==null) release(owner) else if(actual!=saved) state(owner,actual)
+        }
     }
     @Synchronized fun release(owner: String) {
         val hash = fingerprint(owner) ?: return
@@ -99,10 +116,13 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
         pruneUnreferenced(hash)
     }
 
-    fun retentionDays(): Int = preferences.getInt("retention_days", 30)
+    // A distinct key: legacy zero meant forever, not immediate deletion.
+    fun retentionDays(): Int = if (preferences.getBoolean("until_next_day", false)) 1 else 0
+    private fun keep(state:String, createdAt:Long, now:Long):Boolean = RecognitionImagePolicy.keep(state,createdAt,retentionDays()==1,RecognitionImagePolicy.startOfDay(now))
     @Synchronized fun setRetentionDays(days: Int): JSONObject {
-        require(days in setOf(0, 7, 30, 90)) { "请选择有效的截图保留期限" }
-        check(preferences.edit().putInt("retention_days", days).commit())
+        require(days in 0..1) { "请选择有效的截图保留期限" }
+        if (days != retentionDays()) cleanup() // Never revive already expired owners.
+        check(preferences.edit().putBoolean("until_next_day", days == 1).commit())
         return cleanup()
     }
 
@@ -111,31 +131,29 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
             it.moveToFirst(); it.getLong(0) to it.getLong(1)
         }
         val protectedBytes = readableDatabase.rawQuery("SELECT COALESCE(SUM(bytes),0) FROM assets WHERE hash IN " +
-            "(SELECT hash FROM refs WHERE state IN ('CAPTURING','QUEUED','RECOGNIZING','UNDO'))", null).use { it.moveToFirst(); it.getLong(0) }
+            "(SELECT hash FROM refs WHERE state IN ($ACTIVE_SQL))", null).use { it.moveToFirst(); it.getLong(0) }
         return JSONObject().put("count", assets.first).put("bytes", assets.second).put("protectedBytes", protectedBytes)
-            .put("maxBytes", MAX_BYTES).put("retentionDays", retentionDays()).put("failedRetentionDays", 7)
+            .put("maxBytes", MAX_BYTES).put("retentionDays", retentionDays()).put("failedRetentionDays", 0)
     }
 
     /** Retention/capacity remove images only; callers' bill text, state and icon assets are untouched. */
     @Synchronized fun cleanup(now: Long = System.currentTimeMillis(), maxBytes: Long = MAX_BYTES): JSONObject {
         require(maxBytes >= 0)
         val db = writableDatabase
-        val days = retentionDays()
+        val today = RecognitionImagePolicy.startOfDay(now)
+        val retain = retentionDays()==1
         val references = db.rawQuery("SELECT owner,created_at,state FROM refs", null).use { c ->
             buildList { while (c.moveToNext()) add(Triple(c.getString(0), c.getLong(1), c.getString(2))) }
         }
         for ((owner, createdAt, state) in references) {
-            // Financial evidence has no age expiry; the capacity pass can still clear its image.
-            if (state in PROTECTED || state == "HISTORY") continue
-            val keepDays = if (state == "FAILED") 7 else days
-            if (state in DISCARD || keepDays > 0 && createdAt < now - keepDays * DAY)
+            if (!RecognitionImagePolicy.keep(state,createdAt,retain,today))
                 db.delete("refs", "owner=?", arrayOf(owner))
         }
         pruneUnreferenced()
         var total = stats().getLong("bytes")
         // A shared image remains protected while even one queued/running task still uses it.
         val candidates = db.rawQuery("SELECT a.hash,a.bytes,MIN(r.created_at) AS oldest FROM assets a JOIN refs r ON a.hash=r.hash " +
-            "WHERE NOT EXISTS(SELECT 1 FROM refs p WHERE p.hash=a.hash AND p.state IN ('CAPTURING','QUEUED','RECOGNIZING','UNDO')) " +
+            "WHERE NOT EXISTS(SELECT 1 FROM refs p WHERE p.hash=a.hash AND p.state IN ($ACTIVE_SQL)) " +
             "GROUP BY a.hash,a.bytes ORDER BY oldest ASC", null).use { c ->
             buildList { while (c.moveToNext()) add(c.getString(0) to c.getLong(1)) }
         }
@@ -147,7 +165,7 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
         // Crash leftovers are harmless and bounded by the same cleanup pass.
         val known = db.rawQuery("SELECT hash FROM assets", null).use { c -> buildSet { while(c.moveToNext())add(c.getString(0)) } }
         directory.listFiles()?.forEach { asset ->
-            if (asset.name.endsWith(".tmp") || asset.name.endsWith(".jpg") && asset.name.removeSuffix(".jpg") !in known) asset.delete()
+            if (asset.name.startsWith("capture-") && asset.name.endsWith(".tmp") || ASSET_NAME.matches(asset.name) && asset.name.removeSuffix(".jpg") !in known) asset.delete()
         }
         return stats()
     }
@@ -165,9 +183,8 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
 
     companion object {
         const val MAX_BYTES = 500L * 1024 * 1024
-        private const val DAY = 86_400_000L
-        private val PROTECTED = setOf("CAPTURING", "QUEUED", "RECOGNIZING", "UNDO")
-        private val DISCARD = setOf("NO_BILL", "DUPLICATE", "CANCELLED","SKIPPED")
+        private val ASSET_NAME = Regex("[a-f0-9]{64}\\.jpg")
+        private const val ACTIVE_SQL = "'CAPTURING','QUEUED','RECOGNIZING'"
         @Volatile private var shared: ScreenshotStore? = null
         fun get(context: Context): ScreenshotStore = shared ?: synchronized(this) {
             shared ?: ScreenshotStore(context.applicationContext).also { shared = it }

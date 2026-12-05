@@ -455,7 +455,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             AccountPostings.synchronize(db,id,assignDefault=true)
             persistIdentities(db,id,identities(record))
             if (screenshot != null) {
-                screenshots.put(imageOwner(id), screenshot, capture.receivedAt, "HISTORY")
+                screenshots.put(imageOwner(id), screenshot, System.currentTimeMillis(), "HISTORY")
                 db.insertOrThrow("capture_images", null, ContentValues().apply { put("record_id", id) })
             }
             insertHistory(db, id, RecordCaptureHistory(1,capture.receivedAt,"payment",bill.amountCents,0,capture.text,screenshot != null))
@@ -732,7 +732,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             "payment",original.bill.amountCents,0,original.capture.text,screenshots.contains(imageOwner(original.id))))
         val sequence = (history.maxOfOrNull { it.sequence } ?: 1) + 1
         val owner = historyOwner(original.id,sequence)
-        screenshots.put(owner,image,capture.receivedAt,"HISTORY")
+        screenshots.put(owner,image,System.currentTimeMillis(),"HISTORY")
         try {
             insertHistory(db,original.id,RecordCaptureHistory(sequence,capture.receivedAt,kind,
                 original.bill.amountCents,original.bill.refund?.refundedCents ?: 0,capture.text,true))
@@ -919,7 +919,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         val id=db.insertOrThrow("records",null,values(pending))
         persistIdentities(db,id,identities(pending))
         image?.let {
-            screenshots.put(imageOwner(id),it,capture.receivedAt,"HISTORY")
+            screenshots.put(imageOwner(id),it,System.currentTimeMillis(),"HISTORY")
             db.insertOrThrow("capture_images",null,ContentValues().apply { put("record_id",id) })
         }
         insertHistory(db,id,RecordCaptureHistory(1,capture.receivedAt,"refund_pending",bill.amountCents,refund.refundedCents,capture.text,image!=null,
@@ -943,7 +943,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         persistIdentities(db,id,identities(record))
         try {
             image?.let {
-                screenshots.put(imageOwner(id),it,capture.receivedAt,"HISTORY")
+                screenshots.put(imageOwner(id),it,System.currentTimeMillis(),"HISTORY")
                 db.insertOrThrow("capture_images",null,ContentValues().apply { put("record_id",id) })
             }
             insertHistory(db,id,RecordCaptureHistory(1,capture.receivedAt,
@@ -1016,7 +1016,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             "payment",original.bill.amountCents,0,original.capture.text,screenshots.contains(imageOwner(original.id))))
         val sequence=(entries.maxOfOrNull { it.sequence } ?: 1)+1
         // Save bytes before changing financial data; failure leaves the original amount intact.
-        image?.let { screenshots.put(historyOwner(original.id,sequence),it,capture.receivedAt,"HISTORY") }
+        image?.let { screenshots.put(historyOwner(original.id,sequence),it,System.currentTimeMillis(),"HISTORY") }
         try {
             val summary=incoming.copy(refundedCents=total,mode="cumulative",refundId=null)
             val updated=original.copy(bill=original.bill.copy(amountCents=incoming.originalAmountCents-total,refund=summary,

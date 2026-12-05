@@ -38,27 +38,28 @@ const AccountExperience=(()=>{
  function edit(id=0){
   const a=accounts.find(a=>a.id===id)||{id:0,name:'',description:'',amountCents:0,type:'ASSET',kind:'alipay',includedInAssets:true};
   const nameLimit=20;
-  const bank=!!accountBank(a.kind)||a.kind==='bank';
+  const kinds=[['wechat','微信'],['alipay','支付宝'],['cash','现金'],['custom','自定义']];
+  const kindLabel=kind=>kinds.find(([key])=>key===kind)?.[1]||'自定义';
+  const selectedKind=kind=>kinds.some(([key])=>key===kind)?kind:'custom';
   showSheet(id?'编辑账户':'添加新账户',`<form id="account-form" class="reference-account-form" novalidate>
-   <div class="account-type-grid" role="group" aria-label="账户类别">${[['wechat','微信'],['alipay','支付宝'],['bank','银行卡'],['cash','现金']].map(([kind,label])=>`<button type="button" data-account-kind="${kind}" class="${(bank?'bank':a.kind)===kind?'selected':''}">${symbol({kind})}<span>${label}</span></button>`).join('')}</div>
-   <input id="account-kind" type="hidden" value="${bank?'bank':escapeText(a.kind)}"/>
-   <div id="account-bank-field" class="account-bank-fields" ${bank?'':'hidden'}><label>选择银行<select id="account-bank">${bankOptions.map(b=>`<option value="${escapeText(b.kind)}">${escapeText(b.label)}</option>`).join('')}<option value="bank">其他银行</option></select></label><label>银行卡类型<select id="account-type"><option value="ASSET">储蓄卡</option><option value="LIABILITY">信用卡</option></select></label></div>
-   <label class="account-name-field" for="account-name"><span>账户名称（如：工商银行储蓄卡）</span><input id="account-name" maxlength="40" value="${escapeText(a.name||(id?'':'支付宝'))}" placeholder="账户名称" aria-describedby="account-name-count account-name-error"/><span id="account-name-count" class="account-name-count" aria-live="polite"></span></label>
+   <div class="account-type-grid" role="group" aria-label="账户类别">${kinds.map(([kind,label])=>`<button type="button" data-account-kind="${kind}" class="${selectedKind(a.kind)===kind?'selected':''}">${symbol({kind})}<span>${label}</span></button>`).join('')}</div>
+   <input id="account-kind" type="hidden" value="${escapeText(a.kind)}"/>
+   <label class="account-name-field" for="account-name"><span>账户名称</span><input id="account-name" maxlength="40" value="${escapeText(a.name||(id?'':'支付宝'))}" placeholder="账户名称" aria-describedby="account-name-count account-name-error"/><span id="account-name-count" class="account-name-count" aria-live="polite"></span></label>
    <p id="account-name-error" role="alert" class="account-field-error" hidden></p>
    <label class="account-balance-field" for="account-amount"><span>¥</span><input id="account-amount" aria-label="当前账户余额" inputmode="decimal" type="text" maxlength="15" value="${id?a.amountCents/100:'0'}" placeholder="0" aria-describedby="account-amount-error"/></label>
    <p id="account-amount-error" role="alert" class="account-field-error" hidden></p>
-   <details class="account-advanced"><summary>高级选项（计入资产、备注） ${icon('chevron-down')}</summary><label class="account-include"><span>计入总资产</span><input id="account-included" type="checkbox" ${a.includedInAssets!==false?'checked':''}/></label><label for="account-description">备注<input id="account-description" maxlength="80" value="${escapeText(a.description)}" placeholder="可选"/></label>${!bank&&a.type==='LIABILITY'?'<p class="sheet-copy">此账户保留负债类型。</p>':''}</details>
+   <details class="account-advanced"><summary>高级选项（计入资产、备注） ${icon('chevron-down')}</summary><label class="account-include"><span>计入总资产</span><input id="account-included" type="checkbox" ${a.includedInAssets!==false?'checked':''}/></label><label for="account-description">备注<input id="account-description" maxlength="80" value="${escapeText(a.description)}" placeholder="可选"/></label>${a.type==='LIABILITY'?'<p class="sheet-copy">此账户保留负债类型。</p>':''}</details>
    <button class="reference-primary" id="save-account" type="submit">${id?'保存账户':'保存并创建账户'}</button>
   </form>`);
-  $('sheet').classList.add('account-editor-sheet');$('account-bank').value=bank?a.kind:(bankOptions[0]?.kind||'bank');$('account-type').value=a.type;
-  let lastName=bank?(accountBank(a.kind)?.label||'银行卡'):({wechat:'微信',alipay:'支付宝',cash:'现金',custom:'其他账户'}[a.kind]||'其他账户');
+  $('sheet').classList.add('account-editor-sheet');
+  let lastName=kindLabel(a.kind);
   function updateKind(){
-   const kind=$('account-kind').value;$('account-bank-field').hidden=kind!=='bank';
+   const kind=$('account-kind').value;
    $('sheet-content').querySelectorAll('[data-account-kind]').forEach(e=>e.classList.toggle('selected',e.dataset.accountKind===kind));
-   const name=kind==='bank'?(accountBank($('account-bank').value)?.label||'银行卡'):({wechat:'微信',alipay:'支付宝',cash:'现金',custom:'其他账户'}[kind]||'其他账户');
+   const name=kindLabel(kind);
    if(!$('account-name').value.trim()||$('account-name').value===lastName)$('account-name').value=name;lastName=name;updateNameCount();
   }
-  $('account-kind').onchange=updateKind;$('account-bank').onchange=updateKind;
+  $('account-kind').onchange=updateKind;
   $('sheet-content').querySelectorAll('[data-account-kind]').forEach(b=>b.onclick=()=>{$('account-kind').value=b.dataset.accountKind;updateKind()});
   const validate=()=>{const v=$('account-amount').value.trim(),error=!v?'请输入余额，可填 0':!/^-?\d+(\.\d{1,2})?$/.test(v)?'请输入有效余额，最多两位小数':Math.abs(Number(v))>999999999.99?'账户余额过大':'';$('account-amount-error').textContent=error;$('account-amount-error').hidden=!error;$('account-amount').setAttribute('aria-invalid',String(!!error));return !error};
   const nameError=message=>{const input=$('account-name');$('account-name-error').textContent=message;$('account-name-error').hidden=!message;input.setAttribute('aria-invalid',String(!!message));return !message};
@@ -68,7 +69,7 @@ const AccountExperience=(()=>{
   $('account-name').onblur=validateName;$('account-name').oninput=()=>{updateNameCount();if(nameTooLong()||$('account-name').getAttribute('aria-invalid')==='true')validateName()};updateNameCount();
   $('account-amount').onblur=validate;
   $('account-form').onsubmit=e=>{e.preventDefault();if(!validateName()){$('account-name').focus();return}if(!validate()){$('account-amount').focus();return}try{
-   const kind=$('account-kind').value;parse(native.saveAccount(JSON.stringify({id:a.id,name:$('account-name').value,kind:kind==='bank'?$('account-bank').value:kind,type:kind==='bank'?$('account-type').value:id?a.type:'ASSET',amount:$('account-amount').value,description:$('account-description').value,includedInAssets:$('account-included').checked})));
+   const kind=$('account-kind').value;parse(native.saveAccount(JSON.stringify({id:a.id,name:$('account-name').value,kind,type:id?a.type:'ASSET',amount:$('account-amount').value,description:$('account-description').value,includedInAssets:$('account-included').checked})));
    closeSheet();refresh();assets();if(id&&detail)renderDetail();notify('账户已保存');
   }catch(error){if(['账户名称已存在，请使用其他名称','账户名称最多 20 个字符'].includes(error.message)){nameError(error.message);$('account-name').focus()}else notify(error.message||'保存失败，内容已保留')}};
  }
@@ -80,7 +81,7 @@ const AccountExperience=(()=>{
   if(!detail)return;const a=find(detail.uid);if(!a){detail=null;go('assets');return}
   if(reload){if(!append)detail.offset=0;try{const result=parse(native.accountDetails(a.uid,detail.month,detail.filter,detail.offset));detail.rows=append?[...detail.rows,...result.rows]:result.rows;detail.hasMore=result.hasMore;detail.nextOffset=result.nextOffset;detail.expense=result.expenseCents;detail.income=result.incomeCents;detail.error=''}catch(error){detail.error=error.message}}
   $('account-detail').innerHTML=`<header class="account-detail-header"><button aria-label="返回我的资产" id="account-back">${icon('chevron-left')}<span>我的资产</span></button><h1>${escapeText(a.name)}</h1><button aria-label="账户操作" id="account-overflow">${icon('ellipsis')}</button></header>
-   <section class="account-detail-balance"><div class="account-detail-identity">${symbol(a)}<span class="account-detail-name"><b>${escapeText(a.name)}</b><span class="account-detail-tags">${[accountBank(a.kind)||a.kind==='bank'?(a.type==='LIABILITY'?'信用卡':'储蓄卡'):({wechat:'微信账户',alipay:'支付宝账户',cash:'现金账户'}[a.kind]||(a.type==='LIABILITY'?'负债账户':'资产账户')),...accountDefaultRoles(a),...(a.includedInAssets===false?['不计入总资产']:[])].map(label=>`<span>${escapeText(label)}</span>`).join('')}</span></span></div><div class="account-detail-actions"><button id="account-add-bill" class="reference-primary">+ 记一笔</button><button id="account-calibrate">校准余额</button></div><div class="account-balance-line"><div><strong>${fmt(a.amountCents)}</strong><p>${a.type==='LIABILITY'?'当前账户待还金额':'当前账户可用余额'}</p></div></div><div class="account-month-totals"><div>本月支出<b>¥ ${money(detail.expense)}</b></div><div>本月收入<b>¥ ${money(detail.income)}</b></div></div></section>
+   <section class="account-detail-balance"><div class="account-detail-identity">${symbol(a)}<span class="account-detail-name"><b>${escapeText(a.name)}</b><span class="account-detail-tags">${[({wechat:'微信账户',alipay:'支付宝账户',cash:'现金账户'}[a.kind]||(a.type==='LIABILITY'?'负债账户':'资产账户')),...accountDefaultRoles(a),...(a.includedInAssets===false?['不计入总资产']:[])].map(label=>`<span>${escapeText(label)}</span>`).join('')}</span></span></div><div class="account-detail-actions"><button id="account-add-bill" class="reference-primary">+ 记一笔</button><button id="account-calibrate">校准余额</button></div><div class="account-balance-line"><div><strong>${fmt(a.amountCents)}</strong><p>${a.type==='LIABILITY'?'当前账户待还金额':'当前账户可用余额'}</p></div></div><div class="account-month-totals"><div>本月支出<b>¥ ${money(detail.expense)}</b></div><div>本月收入<b>¥ ${money(detail.income)}</b></div></div></section>
    <div class="account-detail-toolbar"><button id="account-month">${detail.month.replace('-','年')}月 ${icon('chevron-down')}</button><div role="group" aria-label="账户明细筛选">${[['all','全部'],['expense','支出'],['income','收入'],['transfer','转账']].map(([value,label])=>`<button data-account-filter="${value}" class="${detail.filter===value?'active':''}" aria-pressed="${detail.filter===value}">${label}</button>`).join('')}</div></div>
    <div id="account-detail-rows">${detail.error?`<p class="empty-state" role="alert">${escapeText(detail.error)}<button id="account-retry">重新加载</button></p>`:detailRows()}</div>${detail.hasMore?'<button class="load-more-records" id="account-more">加载更多</button>':''}
    <footer class="account-detail-footer"><button class="reference-primary" id="account-add-expense">${icon('pen')} 为此账户记一笔支出</button></footer>`;

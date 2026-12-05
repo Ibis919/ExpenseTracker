@@ -31,6 +31,9 @@ __pycache__/
 !.env.example
 .impeccable/
 .taste-skill/
+.alma-snapshots/
+keystore.properties
+keystore/
 .vscode/
 .DS_Store
 Thumbs.db

@@ -51,7 +51,7 @@ class RecognitionTaskTest {
         } finally { tasks.close();app.deleteDatabase(name);app.recognitionSession.invalidate() }
     }
 
-    @Test fun taskDatabaseUpgradePreservesExistingFailureAndImage() {
+    @Test fun taskDatabaseUpgradePreservesFailureButDropsImage() {
         val name="diagnostic-upgrade-${UUID.randomUUID()}.db"
         val old=android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(app.getDatabasePath(name),null)
         old.execSQL("CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,source TEXT NOT NULL,origin TEXT NOT NULL,created_at INTEGER NOT NULL,status TEXT NOT NULL,message TEXT NOT NULL,record_id INTEGER,image BLOB)")
@@ -59,13 +59,13 @@ class RecognitionTaskTest {
         old.version=1;old.close()
         val tasks=RecognitionTasks(app,name)
         try {
-            assertEquals("FAILED",tasks.status(1));assertArrayEquals(byteArrayOf(3,4,5),tasks.image(1))
+            assertEquals("FAILED",tasks.status(1));assertNull(tasks.image(1))
             tasks.diagnose(1,"icon","missing_field")
             assertEquals("missing_field",tasks.snapshot().getJSONObject(0).getJSONObject("diagnostic").getString("icon"))
         } finally { tasks.close();app.deleteDatabase(name) }
     }
 
-    @Test fun requestHasDurableVisibleRowBeforeResponseAndFailureKeepsItsScreenshot()=runBlocking {
+    @Test fun requestHasDurableVisibleRowButFailureReleasesItsScreenshot()=runBlocking {
 
         // Launch before the deliberately unresolved model request: ActivityScenario
         // waits for idle, whereas the progress animation intentionally schedules frames.
@@ -91,14 +91,14 @@ class RecognitionTaskTest {
                 finish.complete(Unit);job.await();app.changed()
                 web.await("document.querySelector('[data-task=\"$id\"]').textContent.includes('识别失败')")
                 web.await("!document.querySelector('#import-form .primary').disabled && document.querySelector('#review-reason').textContent.includes('合成网络失败')")
-                assertEquals("FAILED",app.tasks.status(id));assertNotNull(app.tasks.image(id))
+                assertEquals("FAILED",app.tasks.status(id));assertNull(app.tasks.image(id))
                 assertEquals(before,app.store.all().map { it.uid }.toSet())
                 web.run("cancelEditor()")
                 web.await("!document.querySelector('#record-panel').open")
                 web.run("document.querySelector('[data-task=\"$id\"]').click()")
-                web.await("document.querySelector('#record-panel').open && document.querySelector('#capture-preview').naturalWidth===80")
+                web.await("document.querySelector('#record-panel').open && document.querySelector('#capture-preview').hidden")
                 scenario.recreate();web.ready()
-                web.await("document.querySelector('#record-panel').open && document.querySelector('#capture-preview').naturalWidth===80")
+                web.await("document.querySelector('#record-panel').open && document.querySelector('#capture-preview').hidden")
         } finally { finish.complete(Unit);job.cancelAndJoin();app.tasks.delete(id);bitmap.recycle();app.recognitionSession.invalidate();app.changed() }
         }
     }

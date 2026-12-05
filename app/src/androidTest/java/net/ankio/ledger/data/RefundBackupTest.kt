@@ -70,7 +70,7 @@ class RefundBackupTest {
             val restored=second.all().single()
             assertEquals(saved.record.uid,restored.uid);assertEquals(3654L,restored.bill.amountCents)
             assertEquals(listOf(1,2),second.captureHistory(restored.id).map { it.sequence })
-            assertArrayEquals(image1,second.historyScreenshot(restored.id,1));assertArrayEquals(image2,second.historyScreenshot(restored.id,2))
+            assertNull(second.historyScreenshot(restored.id,1));assertNull(second.historyScreenshot(restored.id,2))
             second.saveEdited(restored.copy(note="备份后的本地备注"))
             assertEquals(0,LedgerBackup.restore(second,decoded));assertEquals("备份后的本地备注",second.get(restored.id)!!.note)
             assertEquals(2,second.captureHistory(restored.id).size)

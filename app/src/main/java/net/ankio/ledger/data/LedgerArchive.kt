@@ -50,6 +50,7 @@ object LedgerArchive {
     fun write(store: LedgerStore, channels: ChannelSettings, output: OutputStream): Summary = synchronized(store) {
         val records = store.all()
         val ledger = JSONObject(LedgerBackup.encode(records, channels, store.accounts(), store.customCategories(),store.defaultAccount()?.uid,store.channelDefaultAccounts(),AccountTransfers(store).list()))
+        LedgerBackup.attachLegacySource(ledger,store)
         val reimbursements = ReimbursementStore(store.reimbursementContext, store)
         val reimbursement = reimbursements.backupMetadata()
         ledger.put("reimbursement", reimbursement)
@@ -75,20 +76,10 @@ object LedgerArchive {
             }
             val grouped = store.captureHistories()
             for (record in records) {
-                var history = grouped[record.id].orEmpty()
-                // Older imports may have a primary screenshot without an evidence-history row.
-                val legacyImage = if (history.isEmpty()) store.screenshot(record.id) else null
-                if (legacyImage != null) {
-                    val refund = record.bill.refund
-                    history = listOf(RecordCaptureHistory(1, record.capture.receivedAt,
-                        if (refund == null) "payment" else if (record.bill.amountCents == 0L) "full_refund" else "partial_refund",
-                        record.bill.amountCents, refund?.refundedCents ?: 0L, record.capture.text, true,
-                        "cumulative"))
-                }
+                val history = grouped[record.id].orEmpty()
                 val entries = JSONArray()
                 for (entry in history) {
-                    val image = if (legacyImage != null) legacyImage else store.historyScreenshot(record.id, entry.sequence)
-                    entries.put(LedgerBackup.historyJson(entry).put("asset", image?.let(::attachment) ?: JSONObject.NULL))
+                    entries.put(LedgerBackup.historyJson(entry).put("asset", JSONObject.NULL))
                 }
                 if (entries.length() > 0) histories.put(record.uid, entries)
                 store.merchantIcon(record.id)?.let { icons.put(record.uid, attachment(it)) }

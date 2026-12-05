@@ -123,17 +123,13 @@ class UnifiedControlsUiTest {
         ActivityScenario.launch(MainActivity::class.java).use {scenario ->
             val ui=WebUiProbe(scenario);ui.ready();ui.run("go('assets');editAccount()")
             assertEquals("4",ui.value("document.querySelectorAll('[data-account-kind]').length"))
-            tap(ui,scenario,"[data-account-kind=bank]");capture("after-account-native")
-            ui.await("document.querySelector('#account-kind').value==='bank'")
-            assertEquals("false",ui.value("document.querySelector('#account-bank-field').hidden"))
-            ui.run("document.querySelector('#account-name').value='工资卡'")
-            tap(ui,scenario,"#account-bank");capture("after-bank-native");back()
-            assertEquals("工资卡",ui.text("document.querySelector('#account-name').value"))
-            tap(ui,scenario,"#account-type");back()
+            tap(ui,scenario,"[data-account-kind=custom]");capture("after-account-custom")
+            ui.await("document.querySelector('#account-kind').value==='custom'")
+            assertEquals("true",ui.value("document.getElementById('account-bank-field')===null"))
+            ui.run("document.querySelector('#account-name').value='饭卡'")
+            tap(ui,scenario,"[data-account-kind=cash]")
+            assertEquals("饭卡",ui.text("document.querySelector('#account-name').value"))
             assertEquals("true",ui.value("document.querySelector('#sheet').open"))
-            assertEquals("ASSET",ui.text("document.querySelector('#account-type').value"))
-            tap(ui,scenario,"#account-type");assertTrue(nativeText("信用卡").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
-            ui.await("document.querySelector('#account-type').value==='LIABILITY'")
             ui.run("closeSheet(false)")
         }
     }
@@ -145,7 +141,7 @@ class UnifiedControlsUiTest {
             ui.run("document.body.classList.add('large-text');newDraft();go('import');document.querySelector('#occurred-at').value='2026-11-05T05:32';document.querySelector('#time-label').click()")
             tap(ui,scenario,"#time-picker");capture("after-time-large-native");back()
             ui.run("closeSheet(false);go('assets');editAccount()")
-            tap(ui,scenario,"[data-account-kind=bank]");tap(ui,scenario,"#account-bank");capture("after-account-large-native");back()
+            tap(ui,scenario,"[data-account-kind=custom]");capture("after-account-large-custom")
             assertEquals("true",ui.value("document.querySelector('#sheet').scrollWidth<=document.querySelector('#sheet').clientWidth+1"))
             ui.run("closeSheet(false);document.body.classList.remove('large-text')")
             scenario.onActivity {it.webView.settings.textZoom=100}

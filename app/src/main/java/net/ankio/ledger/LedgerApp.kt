@@ -18,6 +18,25 @@ class LedgerApp : Application() {
             // Remove the previous version's runtime/result channels during upgrade.
             listOf("shake_ledger","capture_repair","capture_feedback").forEach(::deleteNotificationChannel)
         }
+        // Snapshot only previous-process staging paths before a new UI/export can start.
+        val staleStages=cacheDir.listFiles().orEmpty().filter { file ->
+            Regex("ledger-(archive|export)-[0-9-]+\\.tmp|bill-report-export-[0-9-]+\\.(zip|xlsx|png)").matches(file.name)
+        }
+        scope.launch {
+            staleStages.forEach { path ->
+                if(path.isDirectory && path.name.startsWith("ledger-archive-")) path.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
+                path.delete()
+            }
+            ReportEvidence.clearLegacyScreenshots(cacheDir)
+            // No exact alarm: suspended processes also catch up on activity resume.
+            while (isActive) {
+                screenshots.cleanup()
+                val now=java.time.ZonedDateTime.now()
+                val midnight=now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
+                delay(java.time.Duration.between(now,midnight).toMillis().coerceAtLeast(1))
+                changed()
+            }
+        }
         scope.launch {
             try {
                 tasks.recoverInterrupted(preserveCurrentSession=true)

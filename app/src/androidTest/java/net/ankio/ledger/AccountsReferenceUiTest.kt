@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 class AccountsReferenceUiTest {
     @Test fun referenceScreensAndIncomeSelectionSurviveRecreationAndPostAtomically() {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        assumeTrue(app.packageName=="com.ibis.expense.personal.qa")
         val prior=app.store.defaultAccount()?.uid;val channels=app.store.channelDefaultAccounts()
         val a=app.store.saveAccount(LedgerAccount(name="合成日常账户",kind="wechat",amountCents=288800))
         val b=app.store.saveAccount(LedgerAccount(name="合成工商银行卡",kind="bank_icbc",amountCents=1200000))
@@ -37,9 +37,10 @@ class AccountsReferenceUiTest {
                 web.run("document.getElementById('add-account').click()")
                 web.await("document.querySelectorAll('[data-account-kind]').length===4")
                 shot(app,scenario,web,"add-account")
-                web.run("document.querySelector('[data-account-kind=bank]').click()")
-                assertEquals("false",web.value("document.getElementById('account-bank-field').hidden"))
-                web.run("document.getElementById('account-type').value='LIABILITY';document.getElementById('account-amount').value='oops';document.getElementById('account-form').requestSubmit()")
+                assertEquals("true",web.value("document.querySelector('[data-account-kind=bank]')===null && document.getElementById('account-bank-field')===null"))
+                web.run("document.querySelector('[data-account-kind=custom]').click()")
+                assertEquals("custom",web.text("document.getElementById('account-kind').value"))
+                web.run("document.getElementById('account-amount').value='oops';document.getElementById('account-form').requestSubmit()")
                 assertEquals("false",web.value("document.getElementById('account-amount-error').hidden"))
                 shot(app,scenario,web,"account-error")
                 web.run("closeSheet(false);AccountExperience.open(${a.id})")
@@ -100,7 +101,7 @@ class AccountsReferenceUiTest {
     }
     @Test fun pagedAccountHistoryReloadsWithoutDuplicatesAndNativeChangesReachVisibleDetail() {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue(app.packageName=="net.ankio.ledger.qa")
+        assumeTrue(app.packageName=="com.ibis.expense.personal.qa")
         val prior=app.store.defaultAccount()?.uid
         val account=app.store.saveAccount(LedgerAccount(name="合成分页账户",kind="cash",amountCents=100000))
         val ids=mutableListOf<Long>();val now=System.currentTimeMillis()

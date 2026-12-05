@@ -4,6 +4,10 @@
 
 历史 GPL 授权保持有效。0.5.62 起曾使用的限制性声明属于历史状态，不限制当前 GPL 授权。项目曾使用「知余记账」「慧铭记账」名称，并曾预览「账小伴」品牌，自 2026-11-04 起正式更名为「花有谱」；改名不改变既有许可、作者署名和用户数据格式。
 
+## 个人定制版 0.14.0
+
+本版从 [AldenHe/huayoupu-ledger v0.5.114-v6](https://github.com/AldenHe/huayoupu-ledger/tree/ea07c243198887b5c1131d29268c8ed0f7c0c13e) 派生，非花有谱官方发行。2026-12-05 的定制修改包括旧账导入与只读档案、识别截图保留策略、离线导出 APK、独立包名及精简账户新建入口。保留上游 GPL-3.0-only 与第三方声明。与 [ExpenseTracker v0.13.0](https://github.com/Ibis919/ExpenseTracker/tree/v0.13.0) 相关的适配保留[原 MIT 声明](app/src/main/assets/licenses/expensetracker-MIT.txt)。
+
 ## 历史参考记录
 
 早期版本曾复用或参考 [AutoAccountingOrg/AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting) 的 OCR 封装和远程配置实现；相应业务实现后来已移除或替换，当前应用不以该项目作为运行依赖。此处仅记录历史来源，不表示当前业务代码仍复用其实现。核查基线为 `34b38f82ca9ad6d7905c715c66891977f8809c88`；原有授权与第三方权利保持有效。
@@ -58,7 +62,7 @@ Gradle Wrapper 使用 Apache-2.0；Release 网页构建工具 javascript-obfusca
 | 建设银行 | https://image4.ccb.com/cn/home/company/v3/images/img/20150828_1440745919/20151201084052927594.png | 0,0,39,40 |
 | 交通银行 | https://www.bankcomm.com/BankCommSite/shtml/jyjr/cn/images/logo_img_1004.png | 0,11,34,51 |
 
-打包文件：`app/src/main/assets/web/banks/*.png`。品牌标识权利仍属于各银行，仅用于展示用户自行维护的账户类型。银行选择不会建立银行连接，也不会读取卡号、余额或交易。
+此表保留上游来源记录。个人版 0.14.0 不再打包这些银行标识，也没有银行选择入口。历史备份中的账户类型只用于数据兼容，不建立银行连接。
 
 ## 支付品牌图标来源
 

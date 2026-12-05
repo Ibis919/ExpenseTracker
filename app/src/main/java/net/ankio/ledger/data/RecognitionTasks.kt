@@ -26,6 +26,10 @@ class RecognitionTasks(context:Context,private val name:String="recognition.db",
                 migratedBytes+=image.size
             }
         }
+        // A process can die between committing the task status and releasing its image.
+        screenshots.reconcileTasks("task:$name:") { id ->
+            db.rawQuery("SELECT status FROM tasks WHERE id=?", arrayOf(id.toString())).use { if(it.moveToFirst()) it.getString(0) else null }
+        }
         LegacyScreenshots.compact(db,migratedBytes)
     }
     private val app=context.applicationContext as? net.ankio.ledger.LedgerApp
@@ -140,6 +144,9 @@ class RecognitionTasks(context:Context,private val name:String="recognition.db",
         },"record_id=?",arrayOf(fromId.toString()))
     }
     @Synchronized fun skipRefundReceipt(recordId:Long,message:String=net.ankio.ledger.core.StandaloneRefundReceipt.MESSAGE) {
+        readableDatabase.rawQuery("SELECT id FROM tasks WHERE record_id=?",arrayOf(recordId.toString())).use { c ->
+            while(c.moveToNext()) screenshots.release(imageOwner(c.getLong(0)))
+        }
         writableDatabase.update("tasks",ContentValues().apply {
             putNull("record_id");put("status","SKIPPED");put("message",message)
         },"record_id=?",arrayOf(recordId.toString()))

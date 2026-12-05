@@ -27,10 +27,10 @@ class LedgerUndo056Test {
         val record=record()
         assertTrue(store.softDelete(record.id,now));assertNull(store.get(record.id));assertTrue(store.all().isEmpty())
         assertTrue(store.posted(now-1,now+1).isEmpty())
-        assertArrayEquals(image,store.screenshot(record.id));assertEquals(1,store.captureHistory(record.id).size)
-        images.cleanup(maxBytes=0);assertArrayEquals(image,store.screenshot(record.id))
+        assertNull(store.screenshot(record.id));assertEquals(1,store.captureHistory(record.id).size)
+        images.cleanup(maxBytes=0);assertNull(store.screenshot(record.id))
         assertTrue(store.undoDelete(record.id,now+1000));assertEquals(record.uid,store.get(record.id)!!.uid)
-        assertArrayEquals(image,store.historyScreenshot(record.id,1));assertEquals(1,store.all().size)
+        assertNull(store.historyScreenshot(record.id,1));assertEquals(1,store.all().size)
         assertFalse(store.undoDelete(record.id,now+2000))
     }
 
@@ -48,7 +48,7 @@ class LedgerUndo056Test {
         try { store.saveEdited(record.copy(note="过期编辑"));fail("deleted record edited") }
         catch(_:IllegalStateException) { }
         assertNull(store.get(record.id))
-        assertArrayEquals(image,store.historyScreenshot(record.id,1))
+        assertNull(store.historyScreenshot(record.id,1))
         assertTrue(store.undoDelete(record.id,now+1))
         assertEquals(record,store.get(record.id))
     }

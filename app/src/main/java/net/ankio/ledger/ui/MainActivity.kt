@@ -46,6 +46,7 @@ class MainActivity : Activity() {
     private var pendingRecordId:Long?=null
     private var pendingChannel: ChannelSettings.Channel? = null
     internal val permissionSetup by lazy { PermissionSetupController(this) }
+    internal val localDocuments by lazy { LocalDocumentTools(this) }
     internal val billReports by lazy { BillReportController(this) }
     @Volatile private var savedPageState: String? = null
     @Volatile private var previewBytes: ByteArray? = null
@@ -64,6 +65,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.NativeControlsTheme)
         super.onCreate(savedInstanceState)
+        localDocuments.restoreState(savedInstanceState)
         billReports.restore()
         pendingCaptureRepair=intent.action==net.ankio.ledger.capture.CaptureHealth.REPAIR
         pendingRecordId=savedInstanceState?.getLong("pendingRecordId",0)?.takeIf { it>0 }
@@ -93,12 +95,12 @@ class MainActivity : Activity() {
                     return try {
                         if (uri.path == "/capture.png") {
                             val bytes = previewBytes ?: return missing()
-                            WebResourceResponse("image/jpeg", null, ByteArrayInputStream(bytes))
+                            WebResourceResponse("image/jpeg",null,200,"OK",mapOf("Cache-Control" to "no-store"),ByteArrayInputStream(bytes))
                         } else if (uri.path?.startsWith("/task-capture/") == true) {
                             val id = Regex("^/task-capture/([1-9][0-9]*)\\.jpg$").matchEntire(uri.path!!)
                                 ?.groupValues?.get(1)?.toLongOrNull() ?: return missing()
                             val bytes = ledger.tasks.image(id) ?: return missing()
-                            WebResourceResponse("image/jpeg",null,ByteArrayInputStream(bytes))
+                            WebResourceResponse("image/jpeg",null,200,"OK",mapOf("Cache-Control" to "no-store"),ByteArrayInputStream(bytes))
                         } else if (uri.path?.startsWith("/merchant-icon/") == true) {
                             val key = Regex("^/merchant-icon/([a-f0-9]{64})\\.img$").matchEntire(uri.path!!)
                                 ?.groupValues?.get(1) ?: return missing()
@@ -111,12 +113,12 @@ class MainActivity : Activity() {
                             val id = match.groupValues[1].toLongOrNull() ?: return missing()
                             val sequence = match.groupValues[2].toIntOrNull() ?: return missing()
                             val bytes = ledger.store.historyScreenshot(id, sequence) ?: return missing()
-                            WebResourceResponse("image/jpeg", null, ByteArrayInputStream(bytes))
+                            WebResourceResponse("image/jpeg",null,200,"OK",mapOf("Cache-Control" to "no-store"),ByteArrayInputStream(bytes))
                         } else if (uri.path?.startsWith("/record-capture/") == true) {
                             val id = Regex("^/record-capture/([1-9][0-9]*)\\.jpg$").matchEntire(uri.path!!)
                                 ?.groupValues?.get(1)?.toLongOrNull() ?: return missing()
                             val bytes = ledger.store.screenshot(id) ?: return missing()
-                            WebResourceResponse("image/jpeg", null, ByteArrayInputStream(bytes))
+                            WebResourceResponse("image/jpeg",null,200,"OK",mapOf("Cache-Control" to "no-store"),ByteArrayInputStream(bytes))
                         } else {
                             val path = uri.path?.removePrefix("/") ?: return missing()
                             if (path.contains("..") || !path.startsWith("web/")) return missing()
@@ -262,6 +264,7 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        ledger.scope.launch { ledger.screenshots.cleanup(); ledger.changed() }
         // Restore a previously enabled listener after an update/process stop. No new consent.
         captureRestoreResumed=true;restoreEnabledCapture(++captureRestoreEpoch)
         if(ledger.executionLog.active())ledger.executionLog.event("system","permissions","activity_resumed",net.ankio.ledger.data.RecognitionDiagnostics.permissions(ledger))
@@ -315,9 +318,10 @@ class MainActivity : Activity() {
         savedPageState?.let { outState.putString("pageState", it) }
         pendingChannel?.let { outState.putString("pendingChannel", it.key) }
         permissionSetup.saveState()?.let { outState.putString("permissionSetup",it.toString()) }
+        localDocuments.saveState(outState)
         super.onSaveInstanceState(outState)
     }
-    override fun onDestroy() { csvPreviewSheet?.dismiss();csvPreviewSheet=null;modelPage?.dismiss(false); uiScope.cancel(); webView.removeJavascriptInterface("LedgerNative"); webView.destroy(); super.onDestroy() }
+    override fun onDestroy() { localDocuments.close();csvPreviewSheet?.dismiss();csvPreviewSheet=null;modelPage?.dismiss(false); uiScope.cancel(); webView.removeJavascriptInterface("LedgerNative"); webView.destroy(); super.onDestroy() }
 
     fun importImage() {
         if (ledger.importer.state.value == ImageImportState.Working) { message("正在识别，请稍候"); return }
@@ -378,6 +382,7 @@ class MainActivity : Activity() {
     @Deprecated("Native document picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
+        if (localDocuments.result(requestCode, resultCode, data)) return
         if (resultCode!=RESULT_OK) return
         val uri=data?.data ?: return
         when(requestCode) {
