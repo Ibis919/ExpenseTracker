@@ -18,7 +18,7 @@ class RefundPersistenceTest {
     private val database="$namespace-ledger.db"
     private val images=ScreenshotStore(context,namespace)
     private var store=LedgerStore(context,database,images)
-    private val instant=1_790_000_000_000L
+    private val instant=System.currentTimeMillis()
     private val first=byteArrayOf(1,2,3)
     private val second=byteArrayOf(4,5,6)
 
@@ -37,7 +37,8 @@ class RefundPersistenceTest {
     private fun ingestRefund(bill:ParsedBill=refund(),provider:String="wechat",at:Long=instant+60_000)=
         store.ingest(capture(provider,at,"合成成功退款页面"),bill,screenshot=second) as IngestResult.Saved
 
-    @Test fun bothProvidersUpdateSameIdentityAndKeepOriginalEditsAndTwoImagesAfterReopen() {
+    @Test fun bothProvidersUpdateSameIdentityAndKeepOriginalEditsAndTemporaryImagesAfterReopen() {
+        images.setRetentionDays(1)
         for(provider in listOf("wechat","alipay")) {
             val original=payment(provider)
             val edited=store.saveEdited(original.copy(note="用户保留的备注",bill=original.bill.copy(category="汽车")))
@@ -75,12 +76,15 @@ class RefundPersistenceTest {
         val original=payment(id=null)
         val pending=ingestRefund().record
         store.confirmRefund(pending.id,original.id)
-        assertEquals(IngestResult.DuplicateSkipped,store.ingest(capture(at=instant+120_000),bill(id=null),screenshot=first))
+        val repeated=store.ingest(capture(at=instant+120_000),bill(id=null),screenshot=first)
         assertEquals(1,store.all().size);assertEquals(3654L,store.get(original.id)!!.bill.amountCents)
+        assertEquals(2,store.captureHistory(original.id).size)
+        assertEquals(IngestResult.DuplicateSkipped,repeated)
         val uncertain=store.ingest(capture(at=instant+180_000,text="重新打开的原付款详情"),bill(id=null),
             screenshot=byteArrayOf(7,8,9)) as IngestResult.Saved
         assertEquals(RecordState.POSTED,uncertain.record.state);assertEquals(original.id,uncertain.record.id)
-        assertEquals(1,store.all().size);assertArrayEquals(byteArrayOf(7,8,9),store.historyScreenshot(original.id,3))
+        assertEquals(1,store.all().size);assertEquals(3,store.captureHistory(original.id).size)
+        assertNull(store.historyScreenshot(original.id,3))
         assertEquals(3654L,store.posted(instant,instant+1).sumOf { it.bill.amountCents!! })
         // Equal merchant and amount well after the old transaction may be a real new purchase.
         val newer=store.ingest(capture(at=instant+3_600_000,text="另一笔真实付款"),bill(id=null).copy(occurredAt=instant+3_600_000),
@@ -99,7 +103,8 @@ class RefundPersistenceTest {
         store.saveEdited(edited.copy(bill=edited.bill.copy(amountCents=10000)))
         val confirmed=store.confirmRefund(pending.id,original.id)
         assertTrue(confirmed.updated);assertEquals(original.id,confirmed.record.id);assertNull(store.get(pending.id))
-        assertEquals(2,store.captureHistory(original.id).size);assertArrayEquals(second,store.historyScreenshot(original.id,2))
+        assertEquals(2,store.captureHistory(original.id).size);assertNull(store.historyScreenshot(original.id,2))
+        assertEquals(3654L,confirmed.record.bill.amountCents);assertEquals(1,store.all().size)
         assertEquals("SYNTHETIC-PAYMENT",store.get(original.id)!!.bill.transactionId)
     }
 
@@ -142,18 +147,41 @@ class RefundPersistenceTest {
         assertEquals(3,store.captureHistory(original.id).size)
     }
 
-    @Test fun ageRetentionPreservesEvidenceCapacityLeavesStablePlaceholdersAndDeleteReleasesAllImages() {
+    @Test fun nextDayAndCapacityCleanupRemoveOnlyImagesAndLeaveStableHistory() {
+        images.setRetentionDays(1)
         val original=payment();ingestRefund()
-        images.cleanup(instant+365*86_400_000L)
-        assertTrue(store.captureHistory(original.id).all { it.hasScreenshot })
-        images.cleanup(instant+365*86_400_000L,0)
-        assertEquals(listOf(1,2),store.captureHistory(original.id).map { it.sequence })
-        assertTrue(store.captureHistory(original.id).none { it.hasScreenshot })
+        val today=System.currentTimeMillis()
+        val nextDay=java.util.Calendar.getInstance().apply {
+            timeInMillis=today
+            add(java.util.Calendar.DAY_OF_YEAR,1)
+            set(java.util.Calendar.HOUR_OF_DAY,0)
+            set(java.util.Calendar.MINUTE,0)
+            set(java.util.Calendar.SECOND,0)
+            set(java.util.Calendar.MILLISECOND,0)
+        }.timeInMillis
+        val history=store.captureHistory(original.id)
+        assertEquals(listOf(1,2),history.map { it.sequence })
+        images.cleanup(today)
+        assertEquals(2,images.stats().getInt("count"))
+        assertArrayEquals(first,store.historyScreenshot(original.id,1))
+        assertArrayEquals(second,store.historyScreenshot(original.id,2))
+        images.cleanup(nextDay)
+        assertEquals(history.map { it.copy(hasScreenshot=false) },store.captureHistory(original.id))
+        assertNull(store.historyScreenshot(original.id,1));assertNull(store.historyScreenshot(original.id,2))
+        assertEquals(0,images.stats().getInt("count"))
         assertEquals(3654L,store.get(original.id)!!.bill.amountCents)
+        store.attachScreenshot(original.id,first)
+        assertArrayEquals(first,store.historyScreenshot(original.id,1))
+        images.cleanup(maxBytes=0)
+        assertNull(store.historyScreenshot(original.id,1))
+        assertEquals(history.map { it.copy(hasScreenshot=false) },store.captureHistory(original.id))
+        store.attachScreenshot(original.id,first)
+        assertEquals(1,images.stats().getInt("count"))
         store.delete(original.id);assertTrue(store.captureHistory(original.id).isEmpty());assertEquals(0,images.stats().getInt("count"))
     }
 
     @Test fun restoreHistoryIsIdempotentAndKeepsSingleRefundIdentity() {
+        images.setRetentionDays(1)
         val original=payment();ingestRefund(refund(6346,mode="single",refundId="REFUND-A"))
         val record=store.get(original.id)!!
         val entries=store.captureHistory(original.id).map { RestoredCaptureHistory(it,store.historyScreenshot(original.id,it.sequence)) }
@@ -166,6 +194,7 @@ class RefundPersistenceTest {
     }
 
     @Test fun databaseFailureRollsBackAmountAndHistoryTogether() {
+        images.setRetentionDays(1)
         val original=payment()
         store.writableDatabase.execSQL("""CREATE TRIGGER reject_refund BEFORE INSERT ON capture_history
             WHEN NEW.sequence=2 BEGIN SELECT RAISE(ABORT,'synthetic history failure'); END""")
@@ -173,12 +202,16 @@ class RefundPersistenceTest {
         assertEquals(10000L,store.get(original.id)!!.bill.amountCents)
         assertEquals(listOf(1),store.captureHistory(original.id).map { it.sequence })
         assertEquals(1,images.stats().getInt("count"))
+        assertArrayEquals(first,store.historyScreenshot(original.id,1))
+        assertNull(store.historyScreenshot(original.id,2))
     }
 
     @Test fun failedHistoryRestoreRollsBackRowsAndReleasesOnlyItsNewImageOwners() {
+        images.setRetentionDays(1)
         val original=payment();ingestRefund()
         val record=store.get(original.id)!!
         val entries=store.captureHistory(original.id).map { RestoredCaptureHistory(it,store.historyScreenshot(original.id,it.sequence)) }
+        assertArrayEquals(first,entries[0].image);assertArrayEquals(second,entries[1].image)
         store.delete(original.id);store.merge(listOf(record))
         val restored=store.all().single()
         store.writableDatabase.execSQL("""CREATE TRIGGER reject_restore BEFORE INSERT ON capture_history
@@ -194,15 +227,17 @@ class RefundPersistenceTest {
         assertArrayEquals(first,store.screenshot(restored.id))
     }
 
-    @Test fun versionSixMigrationPreservesOriginalImageAndAddsFirstHistoryWithoutDuplicatingBytes() {
-        val original=payment()
+    @Test fun versionSixMigrationKeepsSameDayOriginalTemporarilyAndAddsFirstHistory() {
+        images.setRetentionDays(1)
+        val original=(store.ingest(capture(),bill()) as IngestResult.Saved).record
         val db=store.writableDatabase
+        db.execSQL("INSERT INTO capture_images(record_id,image) VALUES(?,?)",arrayOf(original.id,first))
         // A v6 schema has no refund columns or capture_history; construct it from the current fixture data.
         db.execSQL("CREATE TABLE legacy_records AS SELECT id,uid,source,origin,raw_text,received_at,amount,direction,merchant,category,occurred_at,transaction_id,reliable,time_explicit,state,reason,duplicate_id,note FROM records")
         db.execSQL("DROP TABLE records");db.execSQL("ALTER TABLE legacy_records RENAME TO records")
         db.execSQL("DROP TABLE capture_history")
         db.version=6;store.close();store=LedgerStore(context,database,images)
-        assertEquals(14,store.readableDatabase.version);assertEquals(original,store.get(original.id))
+        assertEquals(15,store.readableDatabase.version);assertEquals(original,store.get(original.id))
         assertEquals(1,store.captureHistory(original.id).size);assertArrayEquals(first,store.historyScreenshot(original.id,1))
         assertEquals(1,images.stats().getInt("count"))
     }

@@ -43,6 +43,7 @@ class CaptureSupplementTest {
     }
 
     @Test fun batchedHistoryKeepsEveryRecordAndScreenshotStateInSequenceOrder() {
+        images.setRetentionDays(1)
         val original=payment()
         store.ingest(capture("付款详情"),bill(),screenshot=second)
         val other=store.saveEdited(original.copy(id=0,uid=UUID.randomUUID().toString(),note="另一笔"))
@@ -59,7 +60,12 @@ class CaptureSupplementTest {
         assertTrue(store.captureHistories(emptySet()).values.flatten().none { it.hasScreenshot })
     }
 
-    @Test fun upgradeMergesPostedShoppingOrderCopiesAndRetainsBothScreenshotsAndOriginalEdits() {
+    @Test fun upgradeMergesPostedShoppingOrderCopiesAndRetainsHistoryWithoutImages() = assertShoppingOrderMerge(keepImages=false)
+
+    @Test fun upgradeMergesPostedShoppingOrderCopiesAndRetainsTemporaryImages() = assertShoppingOrderMerge(keepImages=true)
+
+    private fun assertShoppingOrderMerge(keepImages:Boolean) {
+        if(keepImages) images.setRetentionDays(1)
         val a=LedgerRecord(capture=capture("实付款¥22.5\n订单信息共5项√\n512786188900737738" ,origin="com.taobao.taobao"),
             bill=bill(null).copy(amountCents=2250,timeExplicit=false),state=RecordState.POSTED,note="保留备注")
         val b=a.copy(uid=UUID.randomUUID().toString(),capture=a.capture.copy(receivedAt=now+8*3_600_000),
@@ -77,7 +83,16 @@ class CaptureSupplementTest {
         assertEquals(2,store.all().size);assertEquals("保留备注",store.get(kept)!!.note)
         assertEquals(now,store.get(kept)!!.bill.occurredAt)
         assertEquals("512786188900737738",store.get(kept)!!.bill.transactionId)
-        assertEquals(2,store.captureHistory(kept).size);assertArrayEquals(second,store.historyScreenshot(kept,2))
+        val history=store.captureHistory(kept)
+        assertEquals(listOf(1,2),history.map { it.sequence })
+        assertEquals(listOf(a.capture.text,b.capture.text),history.map { it.rawText })
+        assertEquals(4500L,store.all().sumOf { it.bill.amountCents!! })
+        if(keepImages) {
+            assertArrayEquals(first,store.historyScreenshot(kept,1))
+            assertArrayEquals(second,store.historyScreenshot(kept,2))
+        } else {
+            assertNull(store.historyScreenshot(kept,1));assertNull(store.historyScreenshot(kept,2))
+        }
         assertTrue(store.reconcilePendingDuplicates().isEmpty())
     }
     @Test fun repeatedTaobaoOrderAcrossHoursAppendsEvidenceAndDoesNotCreateAnotherExpense() {
@@ -116,16 +131,23 @@ class CaptureSupplementTest {
         assertEquals(10000L,supplemented.record.bill.amountCents)
         assertEquals("已编辑备注",supplemented.record.note);assertEquals("交通",supplemented.record.bill.category)
         assertEquals(1,store.all().size);assertEquals(2,store.captureHistory(original.id).size)
-        assertArrayEquals(first,store.historyScreenshot(original.id,1));assertArrayEquals(second,store.historyScreenshot(original.id,2))
-        repeat(3) { assertEquals(IngestResult.DuplicateSkipped,store.ingest(capture("重复摇一摇"),bill(),screenshot=second)) }
-        assertEquals(2,images.stats().getInt("count"))
+        assertNull(store.historyScreenshot(original.id,1));assertNull(store.historyScreenshot(original.id,2))
+        repeat(3) {
+            val replay=store.ingest(capture("重复摇一摇"),bill(),screenshot=second)
+            assertEquals(original.uid,store.all().single().uid)
+            assertEquals(10000L,store.all().single().bill.amountCents)
+            assertEquals(0,images.stats().getInt("count"))
+            assertEquals(2,store.captureHistory(original.id).size)
+            assertEquals(IngestResult.DuplicateSkipped,replay)
+        }
         store.close();store=LedgerStore(context,"$namespace-ledger.db",images)
         assertEquals(listOf("payment","payment_supplement"),store.captureHistory(original.id).map { it.kind })
         val backup=LedgerBackup.decode(ByteArrayInputStream(LedgerBackup.encode(store,ChannelSettings(context)).toByteArray()))
         store.delete(original.id);assertEquals(1,LedgerBackup.restore(store,backup))
         val restored=store.all().single()
         assertEquals("已编辑备注",restored.note);assertEquals(10000L,restored.bill.amountCents)
-        assertArrayEquals(second,store.historyScreenshot(restored.id,2))
+        assertEquals(listOf("payment","payment_supplement"),store.captureHistory(restored.id).map { it.kind })
+        assertNull(store.historyScreenshot(restored.id,1));assertNull(store.historyScreenshot(restored.id,2))
     }
 
     @Test fun repeatedManualBillWithoutOrderNumberAddsScreenshotInsteadOfReviewRecord() {
@@ -177,7 +199,8 @@ class CaptureSupplementTest {
         assertEquals(2,store.all().size);assertEquals(10000L,store.get(original.id)!!.bill.amountCents)
         assertEquals(1,store.captureHistory(original.id).size)
         assertEquals(RecordState.REVIEW,store.get(pending.id)!!.state)
-        assertArrayEquals(second,store.historyScreenshot(pending.id,1))
+        assertEquals("旧版相似账单",store.captureHistory(pending.id).single().rawText)
+        assertNull(store.historyScreenshot(pending.id,1))
         assertTrue(store.reconcilePendingDuplicates().isEmpty())
     }
 
@@ -211,8 +234,11 @@ class CaptureSupplementTest {
         assertEquals(3,history.size)
         store.delete(original.id);store.merge(listOf(supplemented.record))
         val restored=store.all().single();store.restoreHistory(restored.id,history)
-        assertArrayEquals(third,store.historyScreenshot(restored.id,3));assertEquals(7000L,store.get(restored.id)!!.bill.amountCents)
-        assertEquals(IngestResult.DuplicateSkipped,store.ingest(capture(),bill(),screenshot=third))
+        assertNull(store.historyScreenshot(restored.id,3));assertEquals(7000L,store.get(restored.id)!!.bill.amountCents)
+        val replay=store.ingest(capture(),bill(),screenshot=third)
+        assertEquals(7000L,store.all().single().bill.amountCents)
+        assertEquals(3,store.captureHistory(restored.id).size)
+        assertEquals(IngestResult.DuplicateSkipped,replay)
     }
 
     @Test fun missingOrderNumberCanSupplementUniqueMatchButConflictingOrderRemainsSeparate() {
@@ -225,40 +251,66 @@ class CaptureSupplementTest {
         assertEquals(2,store.captureHistory(original.id).size)
     }
 
-    @Test fun sameRefundWithNewImageAddsEvidenceOnceWithoutAnotherDeduction() {
+    @Test fun sameRefundWithNewImageAddsEvidenceOnceWithoutAnotherDeduction() = assertRefundSupplement(keepImages=false)
+
+    @Test fun sameRefundWithTemporaryImagesAddsEvidenceOnceWithoutAnotherDeduction() = assertRefundSupplement(keepImages=true)
+
+    private fun assertRefundSupplement(keepImages:Boolean) {
+        if(keepImages) images.setRetentionDays(1)
         val original=payment()
         val refund=bill().copy(amountCents=7000,refund=RefundInfo("wechat",10000,3000))
         store.ingest(capture("成功退款30"),refund,screenshot=second)
         val supplemented=store.ingest(capture("另一张相同退款详情"),refund,screenshot=third) as IngestResult.Saved
         assertTrue(supplemented.supplemented);assertFalse(supplemented.updated)
         assertEquals(7000L,store.get(original.id)!!.bill.amountCents)
-        assertFalse((store.ingest(capture(),refund,screenshot=third) as IngestResult.Saved).supplemented)
+        val replay=store.ingest(capture(),refund,screenshot=third) as IngestResult.Saved
+        assertFalse(replay.updated);assertEquals(7000L,store.all().single().bill.amountCents)
         assertEquals(listOf("payment","partial_refund","refund_supplement"),store.captureHistory(original.id).map { it.kind })
+        assertFalse(replay.supplemented)
         val entries=store.captureHistory(original.id).map { RestoredCaptureHistory(it,store.historyScreenshot(original.id,it.sequence)) }
         store.delete(original.id);store.merge(listOf(supplemented.record))
         val restored=store.all().single();store.restoreHistory(restored.id,entries)
-        assertEquals(7000L,restored.bill.amountCents);assertArrayEquals(third,store.historyScreenshot(restored.id,3))
+        assertEquals(7000L,restored.bill.amountCents)
+        assertEquals(3,store.captureHistory(restored.id).size)
+        if(keepImages) assertArrayEquals(third,store.historyScreenshot(restored.id,3))
+        else assertNull(store.historyScreenshot(restored.id,3))
     }
 
     @Test fun failedAppendRollsBackHistoryAndReleasesItsImage() {
+        images.setRetentionDays(1)
         val original=payment()
+        assertArrayEquals(first,store.historyScreenshot(original.id,1))
         store.writableDatabase.execSQL("CREATE TRIGGER reject_supplement BEFORE INSERT ON capture_history WHEN NEW.sequence=2 BEGIN SELECT RAISE(ABORT,'synthetic failure'); END")
         assertTrue(runCatching { store.ingest(capture(),bill(),screenshot=second) }.isFailure)
         assertEquals(1,store.captureHistory(original.id).size);assertEquals(1,images.stats().getInt("count"))
+        assertArrayEquals(first,store.historyScreenshot(original.id,1));assertNull(store.historyScreenshot(original.id,2))
         assertEquals(10000L,store.get(original.id)!!.bill.amountCents)
     }
 
-    @Test fun backupRestoreAcceptsSupplementsBeforeAndAfterRefundAndDeletesAllReferences() {
+    @Test fun backupRestoreKeepsSupplementsBeforeAndAfterRefundWithoutOriginalImages() {
+        images.setRetentionDays(1)
         val original=payment()
         store.ingest(capture("付款详情"),bill(),screenshot=second)
         store.ingest(capture("成功退款30"),bill().copy(amountCents=7000,refund=RefundInfo("wechat",10000,3000)),screenshot=third)
         store.ingest(capture("另一张原付款详情"),bill(),screenshot=byteArrayOf(10,11,12))
+        val history=store.captureHistory(original.id)
+        assertEquals(4,images.stats().getInt("count"))
+        listOf(first,second,third,byteArrayOf(10,11,12)).forEachIndexed { index,image ->
+            assertArrayEquals(image,store.historyScreenshot(original.id,index+1))
+        }
         val decoded=LedgerBackup.decode(ByteArrayInputStream(LedgerBackup.encode(store,ChannelSettings(context)).toByteArray()))
+        assertEquals(4,decoded.histories.getValue(original.uid).size)
+        assertTrue(decoded.histories.getValue(original.uid).all { it.image==null })
         store.delete(original.id)
         assertEquals(1,LedgerBackup.restore(store,decoded))
         val restored=store.all().single();assertEquals(7000L,restored.bill.amountCents)
         assertEquals(listOf("payment","payment_supplement","partial_refund","payment_supplement"),store.captureHistory(restored.id).map { it.kind })
-        assertEquals(4,images.stats().getInt("count"))
-        store.delete(restored.id);assertEquals(0,images.stats().getInt("count"))
+        assertEquals(history.map { it.copy(hasScreenshot=false) },store.captureHistory(restored.id))
+        for(sequence in 1..4) assertNull(store.historyScreenshot(restored.id,sequence))
+        assertEquals(0,images.stats().getInt("count"))
+        assertEquals(0,LedgerBackup.restore(store,decoded))
+        assertEquals(4,store.captureHistory(restored.id).size)
+        store.delete(restored.id);assertTrue(store.captureHistory(restored.id).isEmpty())
+        assertEquals(0,images.stats().getInt("count"))
     }
 }

@@ -59,17 +59,23 @@ class AutomaticSupplementTest {
         assertEquals(at,result.record.bill.occurredAt);assertTrue(result.record.bill.timeExplicit)
         assertEquals("保留备注",result.record.note);assertEquals(1,store.all().size)
         assertEquals(2,store.captureHistory(original.id).size)
-        assertEquals(IngestResult.DuplicateSkipped,store.ingest(capture(at+9*3_600_000),bill(),screenshot=second))
+        val repeated=store.ingest(capture(at+9*3_600_000),bill(),screenshot=second)
+        assertEquals(original.uid,store.all().single().uid)
+        assertEquals(10000L,store.posted(at-1,at+1).single().bill.amountCents)
+        assertEquals(2,store.captureHistory(original.id).size)
+        assertEquals(IngestResult.DuplicateSkipped,repeated)
     }
 
-    @Test fun refundDetailUpdatesUniqueAutomaticPaymentNetAndKeepsBothImages() {
+    @Test fun refundDetailUpdatesUniqueAutomaticPaymentNetAndDeletesBothImagesByDefault() {
         val original=automatic()
         val result=store.ingest(capture(at+8*3_600_000),refund(),screenshot=second) as IngestResult.Saved
         assertEquals(original.id,result.record.id);assertTrue(result.updated)
         assertEquals(3654L,result.record.bill.amountCents);assertEquals(RecordState.POSTED,result.record.state)
         assertEquals("ORIGINAL-ORDER",result.record.bill.transactionId)
         assertEquals(1,store.all().size);assertEquals(2,store.captureHistory(original.id).size)
-        assertArrayEquals(first,store.historyScreenshot(original.id,1));assertArrayEquals(second,store.historyScreenshot(original.id,2))
+        assertNull(store.historyScreenshot(original.id,1));assertNull(store.historyScreenshot(original.id,2))
+        assertEquals(0,images.stats().getInt("count"))
+        assertTrue(File(context.filesDir,namespace).listFiles()!!.isEmpty())
     }
 
     @Test fun completeUnmatchedCumulativeRefundCreatesPostedNetExpenseAndBackupRestoresIt() {
@@ -79,9 +85,13 @@ class AutomaticSupplementTest {
         val backup=LedgerBackup.decode(ByteArrayInputStream(LedgerBackup.encode(store,ChannelSettings(context)).toByteArray()))
         store.delete(result.record.id);assertEquals(1,LedgerBackup.restore(store,backup))
         val restored=store.all().single()
-        assertEquals(3654L,restored.bill.amountCents);assertArrayEquals(second,store.historyScreenshot(restored.id,1))
+        assertEquals(3654L,restored.bill.amountCents)
+        assertEquals("partial_refund",store.captureHistory(restored.id).single().kind)
+        assertNull(store.historyScreenshot(restored.id,1))
         val repeat=store.ingest(capture(at+9*3_600_000),refund(),screenshot=second) as IngestResult.Saved
         assertFalse(repeat.updated);assertEquals(restored.id,repeat.record.id);assertEquals(1,store.all().size)
+        assertEquals(3654L,repeat.record.bill.amountCents)
+        assertEquals(1,store.captureHistory(restored.id).size)
         val more=store.ingest(capture(at+10*3_600_000),refund().copy(amountCents=3000,refund=RefundInfo("wechat",10000,7000)),screenshot=first) as IngestResult.Saved
         assertEquals(3000L,more.record.bill.amountCents);assertEquals(restored.id,more.record.id)
     }
@@ -114,7 +124,7 @@ class AutomaticSupplementTest {
         assertEquals(RecordState.REVIEW,uncertain.record.state);assertEquals(10000L,store.get(original.id)!!.bill.amountCents)
     }
 
-    @Test fun previousStagedRefundIsReconciledOnceWithoutLosingOriginalUidAndScreenshots() {
+    @Test fun previousStagedRefundIsReconciledOnceAndKeepsOriginalUidAndHistory() {
         val original=automatic()
         // Reproduce the previous release's staged record without changing the new ingestion policy.
         val pending=(store.ingest(capture(at+8*3_600_000),refund(),screenshot=second,requireReview=true) as IngestResult.Saved).record
@@ -122,8 +132,9 @@ class AutomaticSupplementTest {
         assertEquals(mapOf(pending.id to original.id),store.reconcilePendingRefunds())
         assertNull(store.get(pending.id));assertEquals(original.uid,store.get(original.id)!!.uid)
         assertEquals(3654L,store.all().single().bill.amountCents)
-        assertArrayEquals(second,store.historyScreenshot(original.id,2))
-        assertTrue(store.reconcilePendingRefunds().isEmpty());assertEquals(2,images.stats().getInt("count"))
+        assertEquals(listOf("payment","partial_refund"),store.captureHistory(original.id).map { it.kind })
+        assertNull(store.historyScreenshot(original.id,1));assertNull(store.historyScreenshot(original.id,2))
+        assertTrue(store.reconcilePendingRefunds().isEmpty());assertEquals(0,images.stats().getInt("count"))
     }
 
     @Test fun unmatchedStagedFullReceiptPostsInPlaceAndReopensAndBacksUp() {
@@ -159,10 +170,14 @@ class AutomaticSupplementTest {
     }
 
     @Test fun failedIdentitySupplementRollsBackIdentityAndAmountAsWellAsImage() {
+        images.setRetentionDays(1)
         val original=automatic()
+        assertArrayEquals(first,store.historyScreenshot(original.id,1))
         store.writableDatabase.execSQL("CREATE TRIGGER reject_auto_supplement BEFORE INSERT ON capture_history WHEN NEW.sequence=2 BEGIN SELECT RAISE(ABORT,'synthetic failure'); END")
         assertTrue(runCatching { store.ingest(capture(at+3_600_000),refund(),screenshot=second) }.isFailure)
         assertEquals(original,store.get(original.id));assertEquals(1,store.captureHistory(original.id).size)
         assertEquals(1,images.stats().getInt("count"))
+        assertArrayEquals(first,store.historyScreenshot(original.id,1))
+        assertNull(store.historyScreenshot(original.id,2))
     }
 }

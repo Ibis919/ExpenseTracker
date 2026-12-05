@@ -109,6 +109,7 @@ class LocalRecognitionClientTest {
     }
     @Test fun nativeVerifiedWechatAndAlipayScanResultsPostWithoutSuccessText()=runBlocking {
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
+        assertEquals(0,app.screenshots.retentionDays())
         val image=Bitmap.createBitmap(900,1600,Bitmap.Config.ARGB_8888)
         val submitted=try {
             val canvas=Canvas(image);canvas.drawColor(Color.WHITE)
@@ -130,7 +131,8 @@ class LocalRecognitionClientTest {
                 val record=(result as IngestResult.Saved).record
                 assertEquals(RecordState.POSTED,record.state);assertEquals(1558L,record.bill.amountCents)
                 assertEquals("合成自助餐厅",record.bill.merchant);assertEquals("SUCCEEDED",app.tasks.status(task))
-                assertArrayEquals(submitted,app.store.screenshot(record.id))
+                assertNull(app.store.screenshot(record.id))
+                assertNull(app.tasks.image(task))
             } finally {
                 app.tasks.delete(task);app.store.all().filter { it.id !in before }.forEach { app.store.delete(it.id) }
                 app.recognitionSession.invalidate();app.changed()
@@ -191,6 +193,7 @@ class LocalRecognitionClientTest {
     }
     @Test fun defaultLocalPipelinePostsWithoutConfiguredKeyOrAnyTransportCall() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<LedgerApp>()
+        assertEquals(0, app.screenshots.retentionDays())
         app.recognitionSession.invalidate()
         val before = app.store.all().map { it.id }.toSet()
         val submitted = paymentImage()
@@ -204,7 +207,8 @@ class LocalRecognitionClientTest {
             assertEquals(RecordState.POSTED, saved.state)
             assertEquals(2850L, saved.bill.amountCents)
             assertEquals("SUCCEEDED", app.tasks.status(taskId))
-            assertArrayEquals(submitted, app.store.screenshot(saved.id))
+            assertNull(app.store.screenshot(saved.id))
+            assertNull(app.tasks.image(taskId))
             assertFalse(app.packageManager.getPackageInfo(app.packageName,android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().contains("android.permission.INTERNET"))
         } finally {
             app.tasks.delete(taskId)

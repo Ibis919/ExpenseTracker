@@ -23,6 +23,8 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
+import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -93,22 +95,34 @@ class PaymentRecognitionQueueTest {
     }
 
     @Test fun secondCaptureQueuesDurablyWhileFirstModelResponseIsBlocked()=runBlocking {
+        assertEquals(0,app.screenshots.retentionDays())
         val fake=FakeModel()
         val first=newTask();assertTrue(queue.enqueue(first,WECHAT,true,fake.factory))
         withTimeout(10_000){fake.entered.await()}
         val second=newTask();assertTrue(queue.enqueue(second,WECHAT,true,fake.factory))
         assertEquals(2,queue.size());assertEquals(1,fake.calls.get())
         assertEquals("RECOGNIZING",app.tasks.status(first));assertEquals("QUEUED",app.tasks.status(second))
-        assertNotNull(app.tasks.image(second))
+        val queuedImage=app.tasks.image(second)
+        assertNotNull(queuedImage)
+        assertArrayEquals(queuedImage,app.tasks.image(first))
+        val hash=MessageDigest.getInstance("SHA-256").digest(queuedImage!!).joinToString("") { "%02x".format(it) }
+        val original=File(app.filesDir,"screenshots/$hash.jpg")
+        assertTrue("Queued screenshot must exist on disk",original.isFile)
         assertTrue(app.tasks.snapshot().let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }
             .any { it.getLong("id")==second && it.getBoolean("hasScreenshot") } })
         fake.release.complete(Unit)
         await { queue.size()==0 }
         assertEquals(2,fake.calls.get())
+        assertFalse("Completed captures must remove the original from disk",original.exists())
+        val recordIds=mutableSetOf<Long>()
         for(id in listOf(first,second)) {
             assertEquals("SUCCEEDED",app.tasks.status(id))
             val row=task(id);val record=app.store.get(row.getLong("recordId"))!!
-            assertEquals(RecordState.POSTED,record.state);assertNotNull(app.store.screenshot(record.id))
+            assertEquals(RecordState.POSTED,record.state)
+            assertTrue(recordIds.add(record.id))
+            assertFalse(row.getBoolean("hasScreenshot"))
+            assertNull(app.tasks.image(id))
+            assertNull(app.store.screenshot(record.id))
         }
     }
 
@@ -191,11 +205,13 @@ class PaymentRecognitionQueueTest {
     }
 
     @Test fun legacyPostedFrameInSameWindowSkipsModelButIdenticalFrameInNewWindowIsIndependent()=runBlocking {
+        assertEquals(0,app.screenshots.retentionDays())
         val merchant="$merchantPrefix-legacy"
         val saved=app.store.ingest(net.ankio.ledger.core.Capture(Source.OCR,WECHAT,"合成旧账单"),
             net.ankio.ledger.core.ParsedBill(1234,net.ankio.ledger.core.Direction.EXPENSE,merchant,"其他",System.currentTimeMillis(),null,true,"",false)) as net.ankio.ledger.data.IngestResult.Saved
         val old=newTask();app.tasks.diagnose(old,"window","$WECHAT; id=12345; automatic=true")
         app.tasks.update(old,"SUCCEEDED","已记账",saved.record.id)
+        assertNull(app.tasks.image(old))
         fun restoredTask(window:Int,hash:Char):Long {
             val id=newTask();app.tasks.diagnose(id,"window","$WECHAT; id=$window; automatic=true")
             // Simulate the native identity surviving an on-disk queued restart.

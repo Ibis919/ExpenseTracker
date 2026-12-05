@@ -28,6 +28,8 @@ class LedgerApp : Application() {
                 path.delete()
             }
             ReportEvidence.clearLegacyScreenshots(cacheDir)
+            // Recover legacy frame digests before the first cleanup can delete old image references.
+            taskRecovery.await()
             // No exact alarm: suspended processes also catch up on activity resume.
             while (isActive) {
                 screenshots.cleanup()
@@ -39,13 +41,13 @@ class LedgerApp : Application() {
         }
         scope.launch {
             try {
+                store.readableDatabase
                 tasks.recoverInterrupted(preserveCurrentSession=true)
                 taskRecovery.complete(Unit)
             } catch (error: Throwable) {
                 taskRecovery.completeExceptionally(error)
                 throw error
             }
-            store.readableDatabase
             store.purgeExpiredDeletes().forEach(tasks::deleteForRecord)
             store.pendingDeletion()?.let { deletion ->
                 scope.launch {

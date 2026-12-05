@@ -71,6 +71,44 @@ class ScreenshotStorageHostTest {
         } finally {input.delete();other.delete()}
     }
 
+    @Test fun reenqueuingSamePaymentDoesNotAddHistoryAfterTheOnlyImageWasDeleted() {
+        val payment = bill(byteArrayOf(4,2,6))
+        val imageDirectory = File(context.filesDir,namespace)
+        assertTrue(imageDirectory.listFiles()!!.isEmpty())
+        ledger.close()
+        ledger=LedgerStore(context,ledgerName,images)
+        assertEquals(IngestResult.DuplicateSkipped,ledger.ingest(payment.capture,payment.bill,screenshot=byteArrayOf(4,2,6)))
+        assertEquals(1,ledger.captureHistory(payment.id).size)
+        assertEquals(1,ledger.all().size)
+        assertEquals(123L,ledger.get(payment.id)!!.bill.amountCents)
+        assertTrue(imageDirectory.listFiles()!!.isEmpty())
+    }
+
+    @Test fun upgradesV14AndKeepsFrameDigest() {
+        images.setRetentionDays(1)
+        val bytes = byteArrayOf(9,8,7)
+        val payment = bill(bytes)
+        val db = ledger.writableDatabase
+        db.execSQL("ALTER TABLE capture_history RENAME TO fixture_history")
+        db.execSQL("""CREATE TABLE capture_history(record_id INTEGER NOT NULL,sequence INTEGER NOT NULL,
+            at INTEGER NOT NULL,kind TEXT NOT NULL,amount INTEGER,refunded INTEGER NOT NULL,
+            raw_text TEXT NOT NULL,refund_mode TEXT NOT NULL,refund_id TEXT,refund_amount INTEGER,
+            PRIMARY KEY(record_id,sequence))""")
+        db.execSQL("""INSERT INTO capture_history SELECT record_id,sequence,at,kind,amount,refunded,
+            raw_text,refund_mode,refund_id,refund_amount FROM fixture_history""")
+        db.execSQL("DROP TABLE fixture_history")
+        db.version=14
+        ledger.close()
+        ledger=LedgerStore(context,ledgerName,images)
+        assertEquals(15,ledger.readableDatabase.version)
+        assertArrayEquals(bytes,ledger.screenshot(payment.id))
+        images.setRetentionDays(0)
+        assertNull(ledger.screenshot(payment.id))
+        assertEquals(IngestResult.DuplicateSkipped,ledger.ingest(payment.capture,payment.bill,screenshot=bytes))
+        assertEquals(1,ledger.captureHistory(payment.id).size)
+        assertEquals(0,images.stats().getInt("count"))
+    }
+
     @Test fun midnightAndPolicySwitchReleaseHistoryAndUndoNotActiveOwners() {
         val midnight=java.time.ZonedDateTime.now().toLocalDate().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         images.setRetentionDays(1)
