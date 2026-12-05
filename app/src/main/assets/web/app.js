@@ -10,6 +10,8 @@ const listScope=()=>JSON.stringify([month,query,filter]);
 let recognitionTasks=[],recordPanelOpen=false,recordPanelClosing=false,recordAnchor=null,recordHome=null;
 let ledgerTouchActive=false,ledgerRenderPending=false;
 let lastControl=null,lastControlAt=0,sheetAnchor=null,sheetClosing=false,manualOpen=false,manualClosing=false,manualHome=null,manualAnchor=null,manualReturnControl=null;
+// Raw keypad expression for manual entry, e.g. "12+3.5*2"; the amount field shows it formatted.
+let calcExpression='';
 function controlBounds(control){if(!control?.getBoundingClientRect)return null;const r=control.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height,radius:parseFloat(getComputedStyle(control).borderTopLeftRadius)||Math.min(r.width,r.height)/2}}
 function clickOrigin(){return Date.now()-lastControlAt<1200?controlBounds(lastControl):null}
 function nativeOrigin(control){const r=controlBounds(control);if(!r)return '{}';const left=Math.max(0,r.left),top=Math.max(0,r.top),width=Math.max(0,Math.min(innerWidth,r.left+r.width)-left),height=Math.max(0,Math.min(innerHeight,r.top+r.height)-top);return JSON.stringify({left,top,width,height,radius:Math.min(r.radius,width/2,height/2),viewportWidth:innerWidth})}
@@ -361,7 +363,7 @@ function updateMonthArrows(){const prev=$('home-month-prev'),next=$('home-month-
 function switchMonth(delta){const target=shiftMonth(month,delta);if(!target){updateMonthArrows();return}if($('sheet').open)closeSheet(false);month=target;viewLimit=200;viewKey='';refresh();if(page==='stats')drawStats();updateMonthArrows();remember()}
 [['home-month-prev',-1],['home-month-next',1]].forEach(([id,delta])=>{const button=$(id);if(!button)return;button.onclick=()=>switchMonth(delta)});
 updateMonthArrows();
-$('month').onclick=()=>{showSheet('选择账本月份',`<input id="month-picker" class="month-input" type="month" value="${month}" min="2000-01" max="2100-12"/><div class="sheet-actions"><button id="month-prev">上个月</button><button id="month-next">下个月</button><button class="primary" id="month-apply">确定</button></div>`);$('sheet').classList.add('native-picker-sheet');const move=delta=>{const [y,m]=$('month-picker').value.split('-').map(Number),d=new Date(y,m-1+delta,1);const value=localTime(d.getTime()).slice(0,7);if(value>='2000-01'&&value<='2100-12')$('month-picker').value=value};$('month-prev').onclick=()=>move(-1);$('month-next').onclick=()=>move(1);$('month-apply').onclick=()=>{const value=$('month-picker').value;if(value&&$('month-picker').checkValidity()){month=value;viewLimit=200;refresh();drawStats();closeSheet();remember()}}};
+$('month').onclick=()=>{showSheet('选择账本月份',`<input id="month-picker" class="month-input" type="month" value="${month}" min="2000-01" max="2100-12"/><div class="sheet-actions"><button class="primary" id="month-apply">确定</button></div>`);$('sheet').classList.add('native-picker-sheet');$('month-apply').onclick=()=>{const value=$('month-picker').value;if(value&&$('month-picker').checkValidity()){month=value;viewLimit=200;refresh();drawStats();closeSheet();remember()}}};
 $('category').onclick=()=>{showSheet(draft?.refund?'分类':'分类与收支方向',(draft?.refund?'':`<div class="direction-choices"><button type="button" data-direction="EXPENSE" class="${$('direction').dataset.value==='EXPENSE'?'active':''}">支出</button><button type="button" data-direction="INCOME" class="${$('direction').dataset.value==='INCOME'?'active':''}">收入</button></div>`)+[...new Set([...categories,...(customCategories.expense||[]),...(customCategories.income||[])])].map(c=>`<button class="sheet-row" data-category="${escapeText(c)}">${escapeText(c)}<span>${$('category').textContent===c?'✓':''}</span></button>`).join(''));document.querySelectorAll('[data-direction]').forEach(b=>b.onclick=()=>{$('direction').dataset.value=b.dataset.direction;updateAmountSign();RecordExperience.render();if($('record-more-button'))$('record-more-button').hidden=b.dataset.direction==='INCOME';document.querySelectorAll('[data-direction]').forEach(e=>e.classList.toggle('active',e===b));remember()});document.querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{$('category').textContent=b.dataset.category;RecordExperience.render();closeSheet();remember()});if(draft?.id){const more=document.createElement('button');more.type='button';more.id='record-more-button';more.className='sheet-row';more.hidden=$('direction').dataset.value==='INCOME';more.textContent='标签与更多信息 ›';more.onclick=()=>RecordExperience.showSupplement();$('sheet-content').append(more)}};
 $('direction').onclick=()=>{if(draft?.refund)return;const income=$('direction').dataset.value!=='INCOME';$('direction').dataset.value=income?'INCOME':'EXPENSE';$('direction').textContent=income?'收入':'支出';updateAmountSign();remember()};
 $('time-label').onclick=()=>{showSheet('修改交易时间',`<input id="time-picker" class="month-input" type="datetime-local" value="${$('occurred-at').value}"/><div class="sheet-actions"><button onclick="closeSheet()">取消</button><button class="primary" id="time-apply">确定</button></div>`);$('sheet').classList.add('native-picker-sheet');$('time-apply').onclick=()=>{const value=$('time-picker').value;if(value&&$('time-picker').checkValidity()){$('occurred-at').value=value;updateTimeChip();closeSheet();remember()}}};
@@ -435,13 +437,71 @@ function closeManual(animate=true){
 }
 $('manual-shade').onclick=()=>closeManual();
 $('manual').querySelector('.back').onclick=()=>manualOpen?closeManual():go('ledger');
-function clearManualAmount(){$('manual-amount').value='';remember()}
-function manualKey(key){const input=$('manual-amount');let value=input.value;if(key==='backspace')value=value.slice(0,-1);else if(key==='.') {if(value.includes('.'))return;value=(value||'0')+'.'}else{const next=value+key;if(next.length>14||next.includes('.')&&next.split('.')[1].length>2)return;value=next.replace(/^0+(?=\d)/,'')}input.value=value;remember()}
+function clearManualAmount(){$('manual-amount').value='';calcExpression='';remember()}
+// The pad builds an arithmetic expression; the field shows it, and only `=` resolves it to a number.
+const calcOperatorLabels={'+':'+','-':'−','*':'×','/':'÷'};
+function calcDisplay(expression){return String(expression||'').replace(/[*\-/]/g,operator=>calcOperatorLabels[operator]||operator)}
+/**
+ * Evaluates an expression without eval(): two precedence passes over plain numbers.
+ * Returns null when the expression is unfinished, malformed or loses precision.
+ */
+function calcEvaluate(expression){
+ const parts=String(expression||'').replace(/\s+/g,'');
+ if(!/^[\d.]+([+\-*/][\d.]+)*$/.test(parts))return null;
+ const tokens=parts.match(/[\d.]+|[+\-*/]/g)||[];
+ const cleanup=value=>Math.round(value*100)/100;
+ // Pass 1: * and / in order.
+ const products=[Number(tokens[0])];
+ for(let i=1;i<tokens.length;i+=2){
+  const operator=tokens[i],operand=Number(tokens[i+1]);
+  if(!Number.isFinite(operand))return null;
+  if(operator==='*'||operator==='/'){const left=products[products.length-1];if(operator==='/'&&operand===0)return null;products[products.length-1]=operator==='*'?left*operand:left/operand}
+  else{products.push(operator==='-'?-operand:operand)}
+ }
+ // Pass 2: addition of the already-reduced terms.
+ const total=products.reduce((sum,value)=>sum+value,0);
+ if(!Number.isFinite(total)||total<=0)return null;
+ const cents=Math.round(total*100);
+ if(!Number.isSafeInteger(cents)||Math.abs(total-cents/100)>1e-9)return null;
+ return (cents/100).toFixed(2);
+}
+function manualKey(key){
+ if(key==='clear'){calcExpression='';$('manual-amount').value='';remember();return}
+ if(key==='backspace'){calcExpression=calcExpression.slice(0,-1);$('manual-amount').value=calcDisplay(calcExpression);remember();return}
+ if(key==='equals'){
+  const total=calcEvaluate(calcExpression);
+  if(!total){notify('算式还没写完，或结果需大于零且最多两位小数');return}
+  calcExpression=total;$('manual-amount').value=total;remember();return
+ }
+ if('+-*/'.includes(key)){
+  if(!calcExpression||/[+\-*/]$/.test(calcExpression)){notify('先输入数字，再选运算符');return}
+  calcExpression+=key;$('manual-amount').value=calcDisplay(calcExpression);remember();return
+ }
+ if(key==='.'){
+  const current=calcExpression.split(/[+\-*/]/).pop()||'';
+  if(current.includes('.'))return;
+  calcExpression+=(current?'.':'0.');$('manual-amount').value=calcDisplay(calcExpression);remember();return
+ }
+ calcExpression+=key;$('manual-amount').value=calcDisplay(calcExpression);remember()
+}
 
 function drawCategories(){const options=categoryOptions();if(!options.some(c=>c[0]===manualCategory))manualCategory=options[0][0];$('category-grid').innerHTML=options.map(([name,icon])=>`<button type="button" class="category-choice ${name===manualCategory?'active':''}" data-category="${escapeText(name)}" aria-pressed="${name===manualCategory}"><span><i class="fa-solid fa-${icon}" aria-hidden="true"></i></span>${escapeText(name)}</button>`).join('');$('category-grid').querySelectorAll('button').forEach(b=>b.onclick=()=>{manualCategory=b.dataset.category;drawCategories();remember()});document.querySelectorAll('#manual-type button').forEach(b=>b.classList.toggle('active',b.dataset.type===manualType))}
 document.querySelectorAll('#manual-type button').forEach(b=>b.onclick=()=>{manualType=b.dataset.type;manualCategory=manualType==='income'?'工资':'餐饮';drawCategories();remember()});
 $('manual-form').oninput=()=>{$('manual-note-count').textContent=$('manual-note').value.length+'/500';remember()};
-$('manual-form').onsubmit=e=>{e.preventDefault();const amount=$('manual-amount').value;if(!/^\d+(\.\d{1,2})?$/.test(amount)||Number(amount)<=0){notify('请输入大于零、最多两位小数的金额');$('manual-amount').focus();return}if(!native){notify('请在 Android 应用中保存账单');return}const result=JSON.parse(native.save(JSON.stringify({id:0,amount,direction:manualType==='income'?'INCOME':'EXPENSE',merchant:manualCategory,category:manualCategory,...RecordExperience.manualValues(),note:$('manual-note').value,confirmDuplicate:false})));if(!result.ok){notify(result.error||'保存失败');return}month=localMonth(RecordExperience.manualValues().occurredAt);filter=manualType;$('manual-form').reset();refresh();go('ledger');notify('保存成功')};
+$('manual-keyboard').querySelectorAll('[data-calc]').forEach(button=>{
+ button.onclick=()=>manualKey(button.dataset.calc)
+});
+$('manual-form').onsubmit=e=>{
+ e.preventDefault();
+ // A pending expression is resolved here too, so 保存入账 never stores arithmetic text.
+ const amount=calcExpression&&/[+\-*/]/.test(calcExpression)?calcEvaluate(calcExpression):calcExpression;
+ if(!amount||!/^\d+(\.\d{1,2})?$/.test(amount)||Number(amount)<=0){notify('请输入大于零、最多两位小数的金额');$('manual-amount').focus();return}
+ if(!native){notify('请在 Android 应用中保存账单');return}
+ const result=JSON.parse(native.save(JSON.stringify({id:0,amount,direction:manualType==='income'?'INCOME':'EXPENSE',merchant:manualCategory,category:manualCategory,...RecordExperience.manualValues(),note:$('manual-note').value,confirmDuplicate:false})));
+ if(!result.ok){notify(result.error||'保存失败');return}
+ month=localMonth(RecordExperience.manualValues().occurredAt);filter=manualType;calcExpression='';
+ $('manual-form').reset();refresh();go('ledger');notify('保存成功')
+};
 $('manage-category').onclick=()=>{showSheet('管理分类',`<label class="sheet-copy" for="new-category-name">新增${manualType==='income'?'收入':'支出'}分类</label><input class="month-input" id="new-category-name" maxlength="20" placeholder="分类名称"/><div class="sheet-actions"><button onclick="closeSheet()">取消</button><button class="primary" id="save-category">添加分类</button></div><div id="custom-category-list"></div>`);$('save-category').onclick=()=>{const name=$('new-category-name').value.trim();if(!name){notify('请输入分类名称');return}if(!native){notify('请在 Android 应用中管理分类');return}const result=JSON.parse(native.addCategory(name,manualType));if(!result.ok){notify(result.error||'添加失败');return}manualCategory=name;refresh();drawCategories();closeSheet();remember()};$('custom-category-list').innerHTML=(customCategories[manualType]||[]).map(name=>`<div class="sheet-row"><span>${escapeText(name)}</span><button data-remove-category="${escapeText(name)}">删除</button></div>`).join('');$('custom-category-list').querySelectorAll('button').forEach(b=>b.onclick=()=>{const result=JSON.parse(native.deleteCategory(b.dataset.removeCategory,manualType));if(result.ok){refresh();drawCategories();closeSheet()}else notify(result.error||'删除失败')})};
 const categoryAliases=[
  [/停车|泊车/,'square-parking'],[/高速|路桥|过路|通行/,'road'],[/母婴|亲子|育儿|奶粉|宝宝/,'baby'],[/宠物/,'paw'],

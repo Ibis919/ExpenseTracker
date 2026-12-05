@@ -9,8 +9,18 @@ import java.util.Calendar
 class LedgerReadView(private val store:LedgerStore) {
     data class Window(val start:Long,val end:Long,val previous:Long)
     private companion object {
-        /** One channel rule for lists and totals, so both surfaces cannot drift apart. */
-        const val paymentProviderSql = """CASE WHEN lower(r.origin) LIKE '%com.tencent.mm%' OR r.origin IN ('微信','微信支付') THEN 'wechat'
+        /**
+         * One channel rule for lists and totals, so both surfaces cannot drift apart.
+         *
+         * A record that names its own account is counted by that account's kind first —
+         * an imported bill showing a WeChat account is WeChat spending even though it was
+         * keyed in by hand. Only when no account is attached does the capture origin (or
+         * the recognised text) decide, which keeps automatic and manual entries alike.
+         */
+        const val paymentProviderSql = """CASE WHEN r.account_uid IS NOT NULL THEN
+                (SELECT CASE WHEN a.kind IN ('wechat') THEN 'wechat' WHEN a.kind IN ('alipay') THEN 'alipay' ELSE NULL END
+                   FROM accounts a WHERE a.uid=r.account_uid)
+            WHEN lower(r.origin) LIKE '%com.tencent.mm%' OR r.origin IN ('微信','微信支付') THEN 'wechat'
                 WHEN lower(r.origin) LIKE '%com.eg.android.alipaygphone%' OR r.origin='支付宝' THEN 'alipay'
                 WHEN r.source IN ('IMAGE','OCR') AND instr(r.raw_text,'微信')>0 AND instr(r.raw_text,'支付宝')=0 THEN 'wechat'
                 WHEN r.source IN ('IMAGE','OCR') AND instr(r.raw_text,'支付宝')>0 AND instr(r.raw_text,'微信')=0 THEN 'alipay' END"""

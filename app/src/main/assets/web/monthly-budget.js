@@ -37,13 +37,16 @@ window.MonthlyBudget=(()=>{
   animation.onfinish=()=>{seen.set(key,target);animation=null;animationKey=''};
  }
  function stop(){if(animation){animation.cancel();animation=null}animationKey=''}
- // Days left in the month of the selected scope, counting today as usable.
+ // Days left in the month of the selected scope; a past month has none left, so it falls back to its length.
  function remainingDays(){
   const [year,month]=String(latest&&latest.scope||'').split('-').map(Number);
   const now=new Date();
-  const last=Number.isSafeInteger(year)&&Number.isSafeInteger(month)?new Date(year,month,0).getDate():new Date(now.getFullYear(),now.getMonth()+1,0).getDate();
-  const today=now.getDate();
-  return Math.max(1,last-today+1);
+  if(!Number.isSafeInteger(year)||!Number.isSafeInteger(month))return Math.max(1,new Date(now.getFullYear(),now.getMonth()+1,0).getDate()-now.getDate()+1);
+  const length=new Date(year,month,0).getDate();
+  const today=now.getFullYear()*12+now.getMonth(),picked=year*12+(month-1);
+  if(picked<today)return length;
+  if(picked>today)return length;
+  return Math.max(1,length-now.getDate()+1);
  }
  function open(){if(latest)render(latest.expense,latest.income,latest.scope,latest.channels)}
  function edit(){

@@ -353,8 +353,8 @@
      <button id="backup"><i aria-hidden="true" class="fa-solid fa-folder-open"></i><b>账单与备份</b><span class="chevron">›</span></button>
      <button onclick="recognitionPrivacy()"><i aria-hidden="true" class="fa-solid fa-image"></i><b>识别图保留期限</b><span class="chevron">›</span></button>
      <button class="privacy-banner" onclick="privacy()"><i aria-hidden="true" class="fa-solid fa-shield-halved"></i><b>数据与隐私</b><span class="chevron">›</span></button>
+     <button class="about-app" onclick="about()"><i aria-hidden="true" class="fa-solid fa-circle-info"></i><b>关于 记一笔</b><span class="chevron">›</span></button>
     </section>
-    <button class="about-app" onclick="about()">关于 记一笔</button>
     <nav aria-label="主导航" class="bottom-nav">
      <button aria-label="首页" class="nav-item" onclick="go('ledger')">
       <i aria-hidden="true" class="fa-solid fa-house">
@@ -448,50 +448,26 @@
      </section>
      <div class="entry-categories category-grid" id="category-grid">
      </div>
-     <div aria-label="金额数字键盘" class="entry-keyboard">
-      <button aria-label="1" class="" onclick="manualKey('1')" type="button">
-       1
-      </button>
-      <button aria-label="2" class="" onclick="manualKey('2')" type="button">
-       2
-      </button>
-      <button aria-label="3" class="" onclick="manualKey('3')" type="button">
-       3
-      </button>
-      <button aria-label="删除一位" class="" onclick="manualKey('backspace')" type="button">
-       <i aria-hidden="true" class="fa-solid fa-delete-left">
-       </i>
-      </button>
-      <button aria-label="4" class="" onclick="manualKey('4')" type="button">
-       4
-      </button>
-      <button aria-label="5" class="" onclick="manualKey('5')" type="button">
-       5
-      </button>
-      <button aria-label="6" class="" onclick="manualKey('6')" type="button">
-       6
-      </button>
-      <button aria-label="." class="" onclick="manualKey('.')" type="button">
-       .
-      </button>
-      <button aria-label="7" class="" onclick="manualKey('7')" type="button">
-       7
-      </button>
-      <button aria-label="8" class="" onclick="manualKey('8')" type="button">
-       8
-      </button>
-      <button aria-label="9" class="" onclick="manualKey('9')" type="button">
-       9
-      </button>
-      <button aria-label="保存" class="entry-save save-button" type="submit">
-       保存
-      </button>
-      <button aria-label="0" class="entry-zero" onclick="manualKey('0')" type="button">
-       0
-      </button>
-      <button aria-label="00" class="entry-zero" onclick="manualKey('00')" type="button">
-       00
-      </button>
+     <div aria-label="金额计算器键盘" class="entry-keyboard calc-keyboard" id="manual-keyboard">
+      <button aria-label="7" data-calc="7" type="button">7</button>
+      <button aria-label="8" data-calc="8" type="button">8</button>
+      <button aria-label="9" data-calc="9" type="button">9</button>
+      <button aria-label="清除" class="calc-clearing" data-calc="clear" type="button"><i aria-hidden="true" class="fa-solid fa-eraser"></i></button>
+      <button aria-label="除以" class="calc-operator" data-calc="/" type="button">÷</button>
+      <button aria-label="4" data-calc="4" type="button">4</button>
+      <button aria-label="5" data-calc="5" type="button">5</button>
+      <button aria-label="6" data-calc="6" type="button">6</button>
+      <button aria-label="退格" data-calc="backspace" type="button"><i aria-hidden="true" class="fa-solid fa-delete-left"></i></button>
+      <button aria-label="乘以" class="calc-operator" data-calc="*" type="button">×</button>
+      <button aria-label="1" data-calc="1" type="button">1</button>
+      <button aria-label="2" data-calc="2" type="button">2</button>
+      <button aria-label="3" data-calc="3" type="button">3</button>
+      <button aria-label="减" class="calc-operator" data-calc="-" type="button">−</button>
+      <button aria-label="加" class="calc-operator" data-calc="+" type="button">+</button>
+      <button aria-label="0" class="calc-zero" data-calc="0" type="button">0</button>
+      <button aria-label="小数点" data-calc="." type="button">.</button>
+      <button aria-label="等于" class="calc-equals" data-calc="equals" type="button">=</button>
+      <button aria-label="保存入账" class="entry-save save-button calc-save" type="submit">保存入账</button>
      </div>
     </form>
    </section>

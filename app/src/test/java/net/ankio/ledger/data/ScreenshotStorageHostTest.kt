@@ -144,6 +144,30 @@ class ScreenshotStorageHostTest {
         assertEquals(0,ledger.all().size)
     }
 
+    @Test fun anAccountOnTheBillDecidesTheChannelEvenForManualEntries() {
+        ledger.all().forEach { ledger.delete(it.id) }
+        val wechat=ledger.saveAccount(LedgerAccount(name="微信钱包",amountCents=0,kind="wechat"))
+        val alipay=ledger.saveAccount(LedgerAccount(name="支付宝钱包",amountCents=0,kind="alipay"))
+        val cash=ledger.saveAccount(LedgerAccount(name="现金",amountCents=0,kind="cash"))
+        val month=java.text.SimpleDateFormat("yyyy-MM",java.util.Locale.US).format(java.util.Date(now))
+        // Keyed in by hand, so the capture origin names no payment app at all.
+        fun manual(cents:Long,account:LedgerAccount):Long {
+            val saved=ledger.ingest(Capture(Source.MANUAL,"manual",""), 
+                ParsedBill(cents,Direction.EXPENSE,"手工商户","购物",now,"m-${UUID.randomUUID()}",true,"",true),
+                screenshot=byteArrayOf(1)) as IngestResult.Saved
+            ledger.setRecordAccount(saved.record.id,saved.record.uid,account.uid)
+            return saved.record.id
+        }
+        manual(1_000,wechat);manual(500,alipay);manual(300,cash)
+        val totals=LedgerReadView(ledger).summary(month).getJSONObject("totals")
+        // Every bill is spending, but only the two wallet accounts are split by channel.
+        assertEquals(1_800L,totals.getLong("expense"))
+        assertEquals(1_000L,totals.getLong("wechatExpense"))
+        assertEquals(500L,totals.getLong("alipayExpense"))
+        ledger.accounts().forEach { ledger.deleteAccount(it.id) }
+        ledger.all().forEach { ledger.delete(it.id) }
+    }
+
     @Test fun backupsRestoreDedupWithoutPixels() {
         val bytes = byteArrayOf(9,3,7)
         val payment = bill(bytes)
