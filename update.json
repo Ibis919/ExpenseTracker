@@ -1,5 +1,5 @@
 {
-  "version": "0.12.5",
-  "notes": "账本页顶部压成一行，只留「账本」文字与搜索、设置两个图标，一屏能多看几行流水；搜索移到右上角图标，点开时从标题栏下方向下展开，搜索框下方才是「筛选」入口。",
-  "apkUrl": "https://gcore.jsdelivr.net/gh/Ibis919/ExpenseTracker@v0.12.5/apk/latest.apk"
+  "version": "0.13.0",
+  "notes": "新增银行 CSV 流水导入：先预览、再勾选追加，疑似重复默认不选。统计页新增近六个月现金流报告，内部转账不重复计入。设置 → 关于可离线导出当前安装的 APK；安装包不含账本。从旧版升级请先另存完整 JSON 备份，再直接覆盖安装，不要卸载。",
+  "apkUrl": "https://gcore.jsdelivr.net/gh/Ibis919/ExpenseTracker@v0.13.0/apk/latest.apk"
 }

@@ -1,10 +1,10 @@
-# v0.13.0 本地升级：从 Actual Budget 取了什么
+# v0.13.0 正式版中的 Actual Budget 功能
 
 本版在原 Kotlin/Compose 应用上选择性移植功能，不是将另一个应用改名，也不导入整仓 Git 历史。上游基准是 [Actual Budget v25.6.0](https://github.com/actualbudget/actual/tree/09b12b82189886467bcab8bcbc1b760b2f400975)，MIT，Copyright James Long。选择它是因为银行 CSV 的字段映射和现金流的计算能独立使用，不需要换数据库或运行服务器。[完整许可随源码和 APK 分发](../app/src/main/assets/licenses/actual-budget-MIT.txt)。
 
 | 上游依据 | 在本应用里的用途 | 有意留下的差异 |
 |---|---|---|
-| [导入字段、日期与金额处理](https://github.com/actualbudget/actual/blob/09b12b82189886467bcab8bcbc1b760b2f400975/packages/desktop-client/src/components/modals/ImportTransactionsModal/utils.ts)、[上游日期用例](https://github.com/actualbudget/actual/blob/09b12b82189886467bcab8bcbc1b760b2f400975/packages/desktop-client/src/components/modals/ImportTransactionsModal/utils.test.ts) | 设置 → 导入银行流水；Kotlin 按列映射日期、金额或借贷双列、摘要，先预览再追加 | 用整数分；借贷同时非零、日期错误或金额超限都不能入账。重复提示和并发防重由本应用实现，不把猜到的相似记录合并或删除。详见[解析约定](bank-csv.md)。 |
+| [导入字段、日期与金额处理](https://github.com/actualbudget/actual/blob/09b12b82189886467bcab8bcbc1b760b2f400975/packages/desktop-client/src/components/modals/ImportTransactionsModal/utils.ts)、[上游日期用例](https://github.com/actualbudget/actual/blob/09b12b82189886467bcab8bcbc1b760b2f400975/packages/desktop-client/src/components/modals/ImportTransactionsModal/utils.test.ts) | 设置 → 数据 → 导入银行流水；Kotlin 按列映射日期、金额或借贷双列、摘要，先预览再追加 | 用整数分；借贷同时非零、日期错误或金额超限都不能入账。重复提示和并发防重由本应用实现，不把猜到的相似记录合并或删除。详见[解析约定](bank-csv.md)。 |
 | [现金流报表](https://github.com/actualbudget/actual/blob/09b12b82189886467bcab8bcbc1b760b2f400975/packages/desktop-client/src/components/reports/reports/CashFlow.tsx)、[分组与转账处理](https://github.com/actualbudget/actual/blob/09b12b82189886467bcab8bcbc1b760b2f400975/packages/desktop-client/src/components/reports/spreadsheets/cash-flow-spreadsheet.tsx) | 统计 → 现金流报告；所选月及前五个月，无记录的月也保留 | 按本账本类型计算：收入和退款流入，支出（含代付）流出，内部转账和回收站不计入。净流入不是账户余额，不引入期初余额、预测或新预算体系。 |
 
 ## 三种文件别混用
@@ -15,6 +15,6 @@
 
 ## 怎样检查没有换账本
 
-Android 包名仍是 `com.ibis.expense`，数据库仍是 `expenses.db` / Room 9；没有破坏性迁移、重建数据库或更换原备份格式。本地安装包用与 v0.12.5 相同的正式证书，版本码由 32 增至 33。升级应覆盖安装，不卸载；升级前建议另存完整 JSON。GitHub/CDN 的现有公开版本不随本地打包而变更。
+Android 包名仍是 `com.ibis.expense`，数据库仍是 `expenses.db` / Room 9；没有破坏性迁移、重建数据库或更换原备份格式。v0.13.0 与 v0.12.5 使用相同的正式签名证书，版本码由 32 增至 33。升级前先另存完整 JSON，再覆盖安装，不要卸载旧版。
 
 `PublishedV0125DatabaseTest` 使用从发布版 APK 核对的旧建表 SQL、Room 身份值和虚构流水，直接用新版打开并继续保存；`BankImportStoreTest` 核对旧账、回收站、关联、配置和事务回滚；`BankAndCashFlowInteractionTest` 从选文件、取消、重新预览、勾选到报表金额跑通实际 Compose 界面。这些都是合成数据自动验证，不是对用户手机做安装或读取账本。
