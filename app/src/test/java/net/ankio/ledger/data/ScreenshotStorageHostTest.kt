@@ -1,0 +1,199 @@
+package net.ankio.ledger.data
+
+import android.content.Context
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.SQLiteMode
+import org.robolectric.annotation.Config
+import net.ankio.ledger.core.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.UUID
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+class ScreenshotStorageHostTest {
+    private val context=RuntimeEnvironment.getApplication()
+    private val namespace="test-images-${UUID.randomUUID()}"
+    private val images=ScreenshotStore(context,namespace)
+    private val ledgerName="$namespace-ledger.db"
+    private val taskName="$namespace-task.db"
+    private var ledger=LedgerStore(context,ledgerName,images)
+    private var tasks=RecognitionTasks(context,taskName,images)
+    private val now=System.currentTimeMillis()
+
+    @After fun close() {
+        ledger.close();tasks.close();images.close()
+        context.deleteDatabase(ledgerName);context.deleteDatabase(taskName);context.deleteDatabase("$namespace.db")
+        File(context.filesDir,namespace).deleteRecursively()
+        context.getSharedPreferences("${namespace}_policy",Context.MODE_PRIVATE).edit().clear().commit()
+    }
+    private fun bill(image:ByteArray,icon:ByteArray?=null):LedgerRecord = (ledger.ingest(
+        Capture(Source.OCR,"shake:com.tencent.mm","synthetic payment",now),
+        ParsedBill(123,Direction.EXPENSE,"测试商户","购物",now,"synthetic-${UUID.randomUUID()}",true,"",true),
+        screenshot=image,merchantIcon=icon) as IngestResult.Saved).record
+
+    @Test fun taskAndBillShareOneFileAndDeletingOneReferencePreservesTheOther() {
+        images.setRetentionDays(1)
+        val bytes=byteArrayOf(1,2,3,4)
+        val id=tasks.create(Source.OCR,"shake:com.tencent.mm")
+        assertTrue(tasks.queued(id,bytes))
+        val record=bill(bytes)
+        tasks.update(id,"SUCCEEDED","已入账",record.id)
+        assertEquals(1,images.stats().getInt("count"));assertEquals(4L,images.stats().getLong("bytes"))
+        assertEquals(1,File(context.filesDir,namespace).listFiles()!!.count { it.extension=="jpg" })
+        tasks.delete(id);assertArrayEquals(bytes,ledger.screenshot(record.id))
+        ledger.delete(record.id);assertEquals(0,images.stats().getInt("count"))
+    }
+
+    @Test fun immediatelyReleaseOnlyOwnedCopiesAndKeepLedger() {
+        val input=File(requireNotNull(context.getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES)),"$namespace-picked.png")
+        val other=File(context.filesDir,"$namespace/other.jpg")
+        val image=byteArrayOf(4,5,6);val sentinel=byteArrayOf(1,2,3)
+        input.writeBytes(image);other.writeBytes(sentinel)
+        try {
+            assertEquals(0,images.retentionDays())
+            val first=tasks.create(Source.IMAGE,"synthetic");val second=tasks.create(Source.IMAGE,"synthetic")
+            tasks.prepared(first,input.readBytes());tasks.queued(second,input.readBytes())
+            val stored=File(context.filesDir,namespace).listFiles()!!.single { it != other }
+            assertArrayEquals(image,stored.readBytes())
+            val record=bill(image,sentinel)
+            tasks.update(first,"SUCCEEDED","ok",record.id)
+            assertNull(tasks.image(first));assertNull(ledger.historyScreenshot(record.id,1))
+            assertArrayEquals(image,tasks.image(second));tasks.update(second,"FAILED","synthetic")
+            assertFalse(stored.exists());assertEquals(0,images.stats().getInt("count"));assertEquals(record.bill,ledger.get(record.id)!!.bill)
+            assertArrayEquals(sentinel,ledger.merchantIcon(record.id))
+            assertArrayEquals(image,input.readBytes());assertArrayEquals(sentinel,other.readBytes())
+        } finally {input.delete();other.delete()}
+    }
+
+    @Test fun reenqueuingSamePaymentDoesNotAddHistoryAfterTheOnlyImageWasDeleted() {
+        val payment = bill(byteArrayOf(4,2,6))
+        val imageDirectory = File(context.filesDir,namespace)
+        assertTrue(imageDirectory.listFiles()!!.isEmpty())
+        ledger.close()
+        ledger=LedgerStore(context,ledgerName,images)
+        assertEquals(IngestResult.DuplicateSkipped,ledger.ingest(payment.capture,payment.bill,screenshot=byteArrayOf(4,2,6)))
+        assertEquals(1,ledger.captureHistory(payment.id).size)
+        assertEquals(1,ledger.all().size)
+        assertEquals(123L,ledger.get(payment.id)!!.bill.amountCents)
+        assertTrue(imageDirectory.listFiles()!!.isEmpty())
+    }
+
+    @Test fun refundedHistoryRestoreKeepsFrameHashesSoEvidenceCountStaysStable() {
+        ledger.all().forEach { ledger.delete(it.id) }
+        val paymentBytes=byteArrayOf(2,4,6)
+        val original=bill(paymentBytes)
+        val refund=original.capture.let { it.copy(text="synthetic refund",receivedAt=now+1_000) }
+        ledger.ingest(refund,original.bill.copy(amountCents=70,refund=RefundInfo("wechat",123,53)),screenshot=byteArrayOf(3,5,7))
+        val evidence=ledger.ingest(refund.copy(text="synthetic original receipt"),original.bill.copy(),
+            screenshot=byteArrayOf(8,9,1)) as IngestResult.Saved
+        assertTrue(evidence.supplemented)
+        val entries=ledger.captureHistory(original.id)
+        assertEquals(listOf("payment","partial_refund","payment_supplement"),entries.map { it.kind })
+        val hashes=ledger.historyFrameHashes()
+        val carried=entries.map { RestoredCaptureHistory(it,null,hashes[original.id to it.sequence]) }
+        assertTrue(carried.all { it.frameHash!=null })
+        ledger.delete(original.id);ledger.merge(listOf(evidence.record))
+        val restored=ledger.all().single();ledger.restoreHistory(restored.id,carried)
+        assertEquals(3,ledger.captureHistory(restored.id).size)
+        assertEquals(70L,ledger.get(restored.id)!!.bill.amountCents)
+        val replay=ledger.ingest(original.capture,original.bill,screenshot=byteArrayOf(8,9,1))
+        assertEquals(70L,ledger.all().single().bill.amountCents)
+        assertEquals(3,ledger.captureHistory(restored.id).size)
+        assertEquals(IngestResult.DuplicateSkipped,replay)
+    }
+
+    @Test fun monthlyTotalsSplitExpenseByPaymentChannel() {
+        ledger.all().forEach { ledger.delete(it.id) }
+        val month=java.text.SimpleDateFormat("yyyy-MM",java.util.Locale.US).format(java.util.Date(now))
+        fun spend(origin:String,text:String,cents:Long,at:Long) {
+            ledger.ingest(Capture(Source.OCR,origin,text,at),
+                ParsedBill(cents,Direction.EXPENSE,"测试商户","购物",at,"t-${UUID.randomUUID()}",true,"",true),
+                screenshot=byteArrayOf((cents%250).toByte()))
+        }
+        spend("wechat:com.tencent.mm","synthetic wechat",1_200,now)
+        spend("wechat:com.tencent.mm","synthetic wechat",300,now)
+        spend("alipay:com.eg.android.AlipayGphone","synthetic alipay",900,now)
+        val total=LedgerReadView(ledger).summary(month).getJSONObject("totals")
+        assertEquals(2_400L,total.getLong("expense"))
+        assertEquals(1_500L,total.getLong("wechatExpense"))
+        assertEquals(900L,total.getLong("alipayExpense"))
+        // Leave the shared fixture empty; sibling tests assume a single bill.
+        ledger.all().forEach { ledger.delete(it.id) }
+        assertEquals(0,ledger.all().size)
+    }
+
+    @Test fun backupsRestoreDedupWithoutPixels() {
+        val bytes = byteArrayOf(9,3,7)
+        val payment = bill(bytes)
+        val channels = net.ankio.ledger.capture.ChannelSettings(context)
+        val json = LedgerBackup.encode(ledger,channels)
+        val output = java.io.ByteArrayOutputStream()
+        LedgerArchive.write(ledger,channels,output)
+        val jsonHistory = org.json.JSONObject(json).getJSONObject("histories").getJSONArray(payment.uid).getJSONObject(0)
+        assertTrue(jsonHistory.isNull("image"))
+        assertEquals(ScreenshotStore.digest(bytes),jsonHistory.getString("frameHash"))
+        jsonHistory.put("frameHash","malformed")
+        val original = org.json.JSONObject(json)
+        original.getJSONObject("histories").getJSONArray(payment.uid).put(0,jsonHistory)
+        assertTrue(runCatching { LedgerBackup.decode(original.toString().byteInputStream()) }.isFailure)
+
+        fun verifyRestoredPayment() {
+            val restored = ledger.all().single()
+            assertEquals(payment.uid,restored.uid)
+            assertEquals(IngestResult.DuplicateSkipped,ledger.ingest(payment.capture,payment.bill,screenshot=bytes))
+            assertEquals(1,ledger.captureHistory(restored.id).size)
+            assertEquals(0,images.stats().getInt("count"))
+            ledger.delete(restored.id)
+        }
+        ledger.delete(payment.id)
+        assertEquals(1,LedgerBackup.restore(ledger,LedgerBackup.decode(json.byteInputStream())))
+        verifyRestoredPayment()
+        LedgerArchive.read(output.toByteArray().inputStream(),context.cacheDir).use {
+            assertEquals(1,LedgerArchive.restore(ledger,it))
+        }
+        verifyRestoredPayment()
+    }
+
+    @Test fun upgradesV14AndKeepsFrameDigest() {
+        images.setRetentionDays(1)
+        val bytes = byteArrayOf(9,8,7)
+        val payment = bill(bytes)
+        val db = ledger.writableDatabase
+        db.execSQL("ALTER TABLE capture_history RENAME TO fixture_history")
+        db.execSQL("""CREATE TABLE capture_history(record_id INTEGER NOT NULL,sequence INTEGER NOT NULL,
+            at INTEGER NOT NULL,kind TEXT NOT NULL,amount INTEGER,refunded INTEGER NOT NULL,
+            raw_text TEXT NOT NULL,refund_mode TEXT NOT NULL,refund_id TEXT,refund_amount INTEGER,
+            PRIMARY KEY(record_id,sequence))""")
+        db.execSQL("""INSERT INTO capture_history SELECT record_id,sequence,at,kind,amount,refunded,
+            raw_text,refund_mode,refund_id,refund_amount FROM fixture_history""")
+        db.execSQL("DROP TABLE fixture_history")
+        db.version=14
+        ledger.close()
+        ledger=LedgerStore(context,ledgerName,images)
+        assertEquals(15,ledger.readableDatabase.version)
+        assertArrayEquals(bytes,ledger.screenshot(payment.id))
+        images.setRetentionDays(0)
+        assertNull(ledger.screenshot(payment.id))
+        assertEquals(IngestResult.DuplicateSkipped,ledger.ingest(payment.capture,payment.bill,screenshot=bytes))
+        assertEquals(1,ledger.captureHistory(payment.id).size)
+        assertEquals(0,images.stats().getInt("count"))
+    }
+
+    @Test fun midnightAndPolicySwitchReleaseHistoryAndUndoNotActiveOwners() {
+        val midnight=java.time.ZonedDateTime.now().toLocalDate().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        images.setRetentionDays(1)
+        val image=byteArrayOf(7,8,9)
+        for(state in listOf("HISTORY","UNDO","QUEUED")) images.put(state,image,now,state)
+        images.cleanup(midnight-1);assertNotNull(images.image("UNDO"))
+        images.cleanup(midnight);assertNull(images.image("UNDO"));assertNull(images.image("HISTORY"))
+        images.put("bill",image,now,"HISTORY");images.setRetentionDays(0)
+        assertNull(images.image("bill"));assertArrayEquals(image,images.image("QUEUED"))
+        images.state("QUEUED","CANCELLED");assertEquals(0,images.stats().getInt("count"))
+    }
+}

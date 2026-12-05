@@ -1,19 +1,43 @@
 .gradle/
-build/
-local.properties
-.idea/
 .kotlin/
+**/build/
+local.properties
+.upstream-review/
+.tools/
+.idea/
 *.iml
-.DS_Store
-captures/
-.externalNativeBuild/
-.cxx/
+*.jks
+*.keystore
+artifacts/
 
-# 本地工作文档（不入库）
-openspec/
-SETUP.md
+# Image service job records may contain temporary result URLs.
+output/branding/*.job.json
 
-# 签名密钥（绝不入库）
-keystore/
+# Local evidence, caches, private data and signing material.
+output/
+node_modules/
+**/node_modules/
+__pycache__/
+*.pyc
+*.log
+*.hprof
+*.apk
+*.aab
+*.db
+*.sqlite
+*.sqlite3
+.env
+.env.*
+!.env.example
+.impeccable/
+.taste-skill/
+.alma-snapshots/
 keystore.properties
-.alma-snapshots
+keystore/
+.vscode/
+.DS_Store
+Thumbs.db
+ci-artifacts/
+
+# JVM crash dumps are disposable local diagnostics.
+hs_err_pid*.log
