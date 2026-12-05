@@ -1,5 +1,7 @@
 # 记账 · ExpenseTracker
 
+> **花有谱个人账本 v0.14.1 已发布。** 这款独立应用支持 Android 11+ ARM64，可与旧版并排安装。打开 [个人版 Release](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.14.1) 下载，按 [旧账迁移指南](https://github.com/Ibis919/ExpenseTracker/blob/v0.14.1/docs/personal-migration.md) 导入完整 JSON。
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 ExpenseTracker 是一款在 Android 手机上离线使用的记账应用。可以手动记录支出、收入、转账和退款，也可以从银行 CSV 预览并勾选要记入的流水。除了月预算和账户余额，还能按月查看近半年的现金流，不需要注册账号或连接银行。
