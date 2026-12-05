@@ -16,7 +16,7 @@ data class RecordCaptureHistory(
     val refundAmountCents: Long? = null,
 )
 
-data class RestoredCaptureHistory(val entry: RecordCaptureHistory, val image: ByteArray? = null)
+data class RestoredCaptureHistory(val entry: RecordCaptureHistory, val image: ByteArray? = null, val frameHash: String? = null)
 
 internal fun paymentProvider(capture: Capture): String? {
     val origin = capture.origin.lowercase()

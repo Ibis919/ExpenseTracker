@@ -69,7 +69,7 @@ internal class LocalDocumentTools(private val activity: MainActivity) {
         pick(APK, Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             type = "application/vnd.android.package-archive"
             val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
-            putExtra(Intent.EXTRA_TITLE, "个人记账-${info.versionName ?: info.longVersionCode}.apk")
+            putExtra(Intent.EXTRA_TITLE, "ExpenseTracker-${info.versionName ?: info.longVersionCode}.apk")
         })
     }
 

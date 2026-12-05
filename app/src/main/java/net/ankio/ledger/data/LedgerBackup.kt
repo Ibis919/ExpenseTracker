@@ -17,6 +17,7 @@ data class ValidatedBackup(val records: List<LedgerRecord>, val channels: Map<Ch
 
 object LedgerBackup {
     const val MAX_BYTES = 16 * 1024 * 1024
+    private val frameHashPattern = Regex("[0-9a-f]{64}")
 
     /** Shared by archive preflight and database restore; no database mutation is needed. */
     internal fun validateHistory(record:LedgerRecord, entries:List<RestoredCaptureHistory>) {
@@ -27,6 +28,7 @@ object LedgerBackup {
         entries.forEachIndexed { index, restored ->
             val entry=restored.entry
             require(entry.at>0 && entry.rawText.length<=32_768 && (restored.image==null || restored.image.isNotEmpty() && restored.image.size<=5*1024*1024))
+            require(restored.frameHash==null || frameHashPattern.matches(restored.frameHash)) { "识别指纹格式错误" }
             require(entry.amountCents==null || entry.amountCents in 0..Money.MAX_CENTS)
             require(entry.refundedCents>=previousRefund)
             if(index==0)require(entry.kind in setOf("payment","refund_pending","partial_refund","full_refund"))
@@ -57,16 +59,7 @@ object LedgerBackup {
         val records=store.all()
         val root=JSONObject(encode(records, channels, store.accounts(), store.customCategories(),store.defaultAccount()?.uid,store.channelDefaultAccounts(),AccountTransfers(store).list()))
         attachLegacySource(root,store)
-        val histories=JSONObject()
-        val grouped=store.captureHistories()
-        for(record in records) {
-            val entries=JSONArray()
-            for(entry in grouped[record.id].orEmpty()) {
-                entries.put(historyJson(entry))
-            }
-            if(entries.length()>0)histories.put(record.uid,entries)
-        }
-        root.put("histories",histories)
+        root.put("histories",historiesJson(store,records))
         val reimbursement=ReimbursementStore(store.reimbursementContext,store).backupMetadata()
         require(reimbursement.getJSONArray("attachments").length()==0) { "报销原件请使用完整 ZIP 备份" }
         root.put("reimbursement",reimbursement)
@@ -112,7 +105,25 @@ object LedgerBackup {
         LegacyLedgerImport.original(store.readableDatabase)?.let { root.put("legacyLedgerSource",java.util.Base64.getEncoder().encodeToString(it)) }
     }
 
-    internal fun historyJson(e:RecordCaptureHistory)=JSONObject().put("sequence",e.sequence).put("at",e.at)
+    internal fun historiesJson(store: LedgerStore, records: List<LedgerRecord>, archive: Boolean = false): JSONObject {
+        val grouped = store.captureHistories(emptySet())
+        val hashes = store.historyFrameHashes()
+        return JSONObject().apply {
+            for(record in records) {
+                val entries = grouped[record.id] ?: continue
+                put(record.uid,JSONArray().apply {
+                    for(entry in entries) {
+                        val row = historyJson(entry)
+                        hashes[record.id to entry.sequence]?.let { row.put("frameHash",it) }
+                        if(archive) row.put("asset",JSONObject.NULL)
+                        put(row)
+                    }
+                })
+            }
+        }
+    }
+
+    private fun historyJson(e:RecordCaptureHistory)=JSONObject().put("sequence",e.sequence).put("at",e.at)
         .put("kind",e.kind).put("amountCents",e.amountCents?:JSONObject.NULL).put("refundedCents",e.refundedCents)
         .put("rawText",e.rawText).put("refundMode",e.refundMode).put("refundId",e.refundId?:JSONObject.NULL)
         .put("refundAmountCents",e.refundAmountCents?:JSONObject.NULL).put("image",JSONObject.NULL)
@@ -336,7 +347,12 @@ object LedgerBackup {
                         val encoded=e.getString("image");require(encoded.length<=7_000_000)
                         android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP).also { require(it.isNotEmpty() && it.size<=5*1024*1024) }
                     }
-                    RestoredCaptureHistory(RecordCaptureHistory(sequence.toInt(),at,kind,amount,refunded,raw,image!=null,mode,refundId,refundAmount),image)
+                    val frameHash = if(e.isNull("frameHash")) null else {
+                        val hash = e.get("frameHash")
+                        require(hash is String && frameHashPattern.matches(hash)) { "识别指纹格式错误" }
+                        hash
+                    }
+                    RestoredCaptureHistory(RecordCaptureHistory(sequence.toInt(),at,kind,amount,refunded,raw,image!=null,mode,refundId,refundAmount),image,frameHash)
                 }
             }
         }

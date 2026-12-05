@@ -94,6 +94,7 @@ class LedgerArchiveTest {
             val history=histories.getJSONArray(uid).getJSONObject(0)
             assertTrue(history.has("asset") && history.isNull("asset"))
             assertTrue(history.has("image") && history.isNull("image"))
+            assertEquals(ScreenshotStore.digest(shared),history.getString("frameHash"))
         }
         LedgerArchive.read(ByteArrayInputStream(encoded),cache).use { prepared ->
             assertEquals(2,prepared.recordCount);assertFalse(prepared.legacy)
@@ -161,7 +162,8 @@ class LedgerArchiveTest {
     @Test fun damagedMissingAndOrphanImagesAndTruncatedOrTraversalArchivesAreRejectedBeforeRestore() {
         val source=store();source.merge(listOf(record()));val saved=source.all().single()
         source.restoreHistory(saved.id,listOf(RestoredCaptureHistory(RecordCaptureHistory(1,at,"payment",2250,0,"截图",true),image())))
-        val good=archive(source);val original=entries(good);val key=original.keys.first { it.startsWith("images/") }
+        source.restoreMerchantIcon(saved.id,image(8))
+        val good=archive(source);val original=entries(good);val key=original.keys.single { it.startsWith("images/") }
         rejected(zip(LinkedHashMap(original).apply { this[key]=byteArrayOf(9,8,7) }))
         rejected(zip(LinkedHashMap(original).apply { remove(key) }))
         rejected(zip(LinkedHashMap(original).apply { this["../escape"]=byteArrayOf(1) }))

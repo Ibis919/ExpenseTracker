@@ -54,7 +54,6 @@ object LedgerArchive {
         val reimbursements = ReimbursementStore(store.reimbursementContext, store)
         val reimbursement = reimbursements.backupMetadata()
         ledger.put("reimbursement", reimbursement)
-        val histories = JSONObject()
         val icons = JSONObject()
         val stored = mutableSetOf<String>()
         var bytes = 0L
@@ -74,17 +73,10 @@ object LedgerArchive {
                 }
                 return hash
             }
-            val grouped = store.captureHistories()
             for (record in records) {
-                val history = grouped[record.id].orEmpty()
-                val entries = JSONArray()
-                for (entry in history) {
-                    entries.put(LedgerBackup.historyJson(entry).put("asset", JSONObject.NULL))
-                }
-                if (entries.length() > 0) histories.put(record.uid, entries)
                 store.merchantIcon(record.id)?.let { icons.put(record.uid, attachment(it)) }
             }
-            ledger.put("histories", histories)
+            ledger.put("histories",LedgerBackup.historiesJson(store,records,archive=true))
             val originals=reimbursement.getJSONArray("attachments")
             val originalHashes=mutableSetOf<String>()
             for(i in 0 until originals.length()) {
@@ -197,7 +189,11 @@ object LedgerArchive {
                 for (i in 0 until entries.length()) {
                     val e = entries.getJSONObject(i)
                     require(e.isNull("image")) { "备份截图格式无效" }
-                    if (!e.isNull("asset")) references[e.getInt("sequence")] = checkedReference(e.get("asset"), files)
+                    if (!e.isNull("asset")) {
+                        val hash = checkedReference(e.get("asset"), files)
+                        require(e.isNull("frameHash") || e.get("frameHash")==hash) { "识别截图与指纹不一致" }
+                        references[e.getInt("sequence")] = hash
+                    }
                 }
                 historyAssets[uid] = references
             }

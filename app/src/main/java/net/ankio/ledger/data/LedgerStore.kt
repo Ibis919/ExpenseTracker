@@ -739,6 +739,10 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             grouped
         }
 
+    internal fun historyFrameHashes(): Map<Pair<Long,Int>,String> = readableDatabase.rawQuery(
+        "SELECT record_id,sequence,frame_hash FROM capture_history WHERE frame_hash IS NOT NULL", null
+    ).use { c -> buildMap { while(c.moveToNext())put(c.getLong(0) to c.getInt(1),c.getString(2)) } }
+
     private fun historyFrameHash(db: SQLiteDatabase, recordId: Long, sequence: Int): String? =
         db.rawQuery("SELECT frame_hash FROM capture_history WHERE record_id=? AND sequence=?",
             arrayOf(recordId.toString(), sequence.toString())).use { if(it.moveToFirst()) it.getString(0) else null }
@@ -793,6 +797,8 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             entries.filter { it.entry.sequence !in existing }.forEach { restored ->
                 val image=imageProvider(restored)
                 require(image==null || image.isNotEmpty() && image.size<=5*1024*1024)
+                val imageHash = image?.let(ScreenshotStore::digest)
+                require(imageHash==null || restored.frameHash==null || imageHash==restored.frameHash) { "识别截图与指纹不一致" }
                 image?.let {
                     val owner=historyOwner(recordId,restored.entry.sequence)
                     if(!screenshots.contains(owner)) {
@@ -800,7 +806,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                         newImageOwners.add(owner)
                     }
                 }
-                insertHistory(db,recordId,restored.entry,image?.let(ScreenshotStore::digest))
+                insertHistory(db,recordId,restored.entry,restored.frameHash ?: imageHash)
                 if(restored.entry.sequence==1 && image!=null)db.insertWithOnConflict("capture_images",null,
                     ContentValues().apply { put("record_id",recordId) },SQLiteDatabase.CONFLICT_IGNORE)
             }

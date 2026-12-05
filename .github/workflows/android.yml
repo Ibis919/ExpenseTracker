@@ -21,13 +21,13 @@ jobs:
       - name: Check public sources and pinned notices
         run: |
           python -m unittest discover -s scripts/tests
-          python scripts/check-public-source.py --output output/Huayoupu-Personal-source.zip
+          python scripts/check-public-source.py --output output/ExpenseTracker-source.zip
       - uses: actions/upload-artifact@v4
         with:
           name: checked-source
           path: |
-            output/Huayoupu-Personal-source.zip
-            output/Huayoupu-Personal-source.sha256
+            output/ExpenseTracker-source.zip
+            output/ExpenseTracker-source.sha256
 
   browser:
     runs-on: ubuntu-24.04
@@ -86,8 +86,8 @@ jobs:
         run: |
           bash ./gradlew -PledgerAbi=x86_64 :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --stacktrace
           mkdir -p ci-artifacts
-          cp app/build/outputs/apk/debug/*.apk ci-artifacts/Huayoupu-Personal-debug-x86_64.apk
-          cp app/build/outputs/apk/androidTest/debug/*.apk ci-artifacts/Huayoupu-Personal-test-x86_64.apk
+          cp app/build/outputs/apk/debug/*.apk ci-artifacts/ExpenseTracker-debug-x86_64.apk
+          cp app/build/outputs/apk/androidTest/debug/*.apk ci-artifacts/ExpenseTracker-test-x86_64.apk
       - name: Enable emulator acceleration
         run: sudo chmod 666 /dev/kvm
       - name: Android storage, queue and inference regressions
@@ -147,7 +147,7 @@ jobs:
           item, = metadata['elements']
           output = pathlib.Path('ci-artifacts')
           output.mkdir(exist_ok=True)
-          name = f"Huayoupu-Personal-{item['versionName']}-arm64-v8a-unsigned.apk"
+          name = f"ExpenseTracker-{item['versionName']}-arm64-v8a-unsigned.apk"
           shutil.copy2(root / item['outputFile'], output / name)
           (output / 'build-info.json').write_text(json.dumps({
               'package': metadata['applicationId'], 'version': item['versionName'],

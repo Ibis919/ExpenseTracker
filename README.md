@@ -1,30 +1,29 @@
-# 花有谱 · 个人账本
+# ExpenseTracker
 
-个人版基于 [花有谱 v0.5.114-v6](https://github.com/AldenHe/huayoupu-ledger/tree/ea07c243198887b5c1131d29268c8ed0f7c0c13e)，沿用它的账本、资产、统计、离线识别及备份界面。新建账户支持微信、支付宝、现金和自定义。
+离线 Android 记账应用。新版基于花有谱，支持手工记账、微信和支付宝付款识别、账户余额、统计与本地备份。新建账户可选微信、支付宝、现金或自定义。[上游源码](https://github.com/AldenHe/huayoupu-ledger/tree/ea07c243198887b5c1131d29268c8ed0f7c0c13e)
 
-**[下载个人版 v0.14.2](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.14.2)**，适用于 Android 11 及以上的 ARM64 手机。个人版可以与 [ExpenseTracker v0.13.0](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.13.0) 并排安装。装过个人版 v0.14.0 或 v0.14.1 的用户可覆盖安装并继续使用自己的新版账本。
+**下载 ExpenseTracker v0.14.2**，适用于 Android 11 及以上的 ARM64 手机。已装 v0.14.0 或 v0.14.1 试用版的用户可覆盖安装。v0.13.0 和新版可以并排安装。[签名 APK](https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.2/ExpenseTracker-0.14.2-arm64.apk) · [发布说明与源码](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.14.2)
 
-[隐私政策](app/src/main/assets/policies/privacy.txt) · [使用条款](app/src/main/assets/policies/terms.txt) · [版本说明](docs/releases/v0.14.2.md) · [第三方许可](NOTICE.md)
+## 搬入旧账
 
-## 先把旧账搬过来
+1. 保留旧应用。在 v0.13.0 的「设置 → 完整备份与恢复 → 保存完整备份」把 JSON 存到手机的「下载」文件夹。
+2. 安装 v0.14.2，打开「我的 → 账单与备份 → 从旧版记账导入」，选刚存的 JSON，预览后确认。建议先导入，再创建同名账户。
+3. 在「资产」核对余额，在「旧账原件与明细」查归档或原样导出。旧版九列 CSV 也能迁流水，完整余额请用 JSON。[迁移指南](docs/personal-migration.md)
 
-1. **不要卸载旧版。** 在 ExpenseTracker 0.13.0 的「设置 → 完整备份与恢复 → 保存完整备份」把 JSON 存到手机文件夹。不要上传账单。
-2. 安装 Release 里的 **Android 11+、ARM64** 单 APK。在创建同名微信/支付宝账户之前，打开新版「我的 → 账单与备份 → 从旧版记账导入」，选择刚保存的文件。先看预览，再确认。也可选旧版导出的固定九列 CSV，但 CSV 没有起始余额、预算和模板。
-3. 在「资产」核对微信、支付宝余额；在「账单与备份 → 旧账原件与明细」查看旧账或原样导出。建议同时保留旧版备份，核对完再决定是否停用旧软件。
+普通收支和内部转账进入新版账本。代付、有关联退款的整组支出和退款、回收站，以及超出新版字段限制的历史条目保存在只读档案。设置过的账户余额计入未删除旧流水的净额。预算、模板、周期规则等保留在原件。输入最多 4 MiB、20,000 项，同一原件重复导入不会增加账单。
 
-普通收支和内部转账会进入新账本。代付、有关联退款的整组支出和退款留在只读旧账里，不伪装成收入，也不会重复算进新版消费图；完整 JSON 的账户余额包括所有未删除旧流水的实际影响。回收站不复活，旧模板和周期规则不会自动执行。旧预算、分类图标和其他原始信息可从原件取回，不会覆盖新版设置。只允许一份旧账来源；再次导入同一文件不重记，另一份可能重叠的文件或目标账户冲突会被拒绝。输入最多 4 MiB、20,000 项。
+## 支付识别、截图与备份
 
-## 支付识别与截图
+- 自动识别须由你开启。可读取的付款页面在设备上识别，识别范围取决于支付应用和系统版本。
+- 截图默认用完即删，也可保留至次日。应用只清理自己的识别副本，相册原图由你管理。主动导出的完整备份包含账单、识别文字和去重指纹，识别原图按设置清理。
+- 「我的 → 账单与备份 → 保存当前安装包」可离线另存已安装的单 APK。「完整备份」可另存用于换机恢复的账本 ZIP。
 
-- 微信、支付宝自动记账由你选择开启，使用本应用自己声明的 Android 无障碍服务和离线 OCR。识别成功页，不读取支付账户或账户密码；不可读、受保护、没有成功页的交易可能漏记，可手工补记。此定制版本的真机覆盖率尚未验证。
-- 默认**用完即删**：成功/失败/取消后释放本应用的识别原图；若还有排队任务用同一张图，最后一个任务结束才会删除。也可以选择让完成的截图**保留到次日**。系统暂停后台时在下次打开补清，不需要相册写入权限。
-- 清理只影响应用自己的识别副本，不改相册原图，不删账单。商户小图标、用户主动保存的报销附件及已导出的外部文件不是识别原图，不会被定时清理。新版生成的备份不会夹带识别原图。
-- 「我的 → 账单与备份 → 保存当前安装包」可离线导出这次安装的完整单 APK，并回读校验。APK **不含账本**；换机请另存完整账本备份。普通账本 CSV/ZIP 和手工记账仍可使用。
+[隐私政策](app/src/main/assets/policies/privacy.txt) · [使用条款](app/src/main/assets/policies/terms.txt) · [第三方许可](NOTICE.md) · [安全反馈](SECURITY.md)
 
 ## 构建与来源
 
-本版本包名为 `com.ibis.expense.personal`，versionCode `36`。Release 提供签名 APK、SHA-256 和对应的完整源码 ZIP。旧版 `com.ibis.expense` 使用独立更新渠道。
+新版包名为 `com.ibis.expense.personal`，versionCode `36`。Release 提供签名 APK、SHA-256 和对应源码 ZIP。旧版 `com.ibis.expense` 的安装包及应用内更新继续由 v0.13.0 提供。[旧版发布页](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.13.0)
 
-构建需要 JDK 21、Android SDK 36、Python 和 Node.js；先运行 `python scripts/prepare-ledger-build.py --abi arm64-v8a` 准备哈希锁定的 OCR 依赖，再运行 `./gradlew -PledgerAbi=arm64-v8a :core:test :app:testDebugUnitTest :app:assembleRelease :app:lintVitalRelease`（Windows 使用 `gradlew.bat`）。未签名的构建产物不能直接安装；本地签名后再分发。详见[改动与验收说明](docs/personal-migration.md)。
+构建需要 JDK 21、Android SDK 36、Python 和 Node.js。先运行 `python scripts/prepare-ledger-build.py --abi arm64-v8a` 准备固定依赖，再运行 `./gradlew -PledgerAbi=arm64-v8a :core:test :app:testDebugUnitTest :app:assembleRelease :app:lintVitalRelease`。Windows 使用 `gradlew.bat`。发布构建可使用外部签名配置，方法见[构建与验收说明](docs/personal-migration.md#本机验收)。
 
-[上游界面预览](https://github.com/AldenHe/huayoupu-ledger/tree/ea07c243198887b5c1131d29268c8ed0f7c0c13e#界面预览)是上游参考图，不是个人版的实机验收。个人版保留上游 [GPL-3.0-only](LICENSE) 和[第三方署名](NOTICE.md)；旧项目的相关部分保留其 [MIT 声明](app/src/main/assets/licenses/expensetracker-MIT.txt)。
+ExpenseTracker 新版采用 GPL-3.0-only，保留花有谱及依赖的原始署名。与旧版 ExpenseTracker 相关的适配保留 MIT 许可。[GPL 全文](LICENSE) · [原 MIT 声明](app/src/main/assets/licenses/expensetracker-MIT.txt) · [上游和依赖来源](NOTICE.md)

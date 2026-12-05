@@ -20,6 +20,6 @@ class CaptureComponentTest {
         assertEquals(app.packageName, declared.serviceInfo.packageName)
         assertEquals(ScreenCaptureService::class.java.name, declared.serviceInfo.name)
         assertEquals("android.permission.BIND_ACCESSIBILITY_SERVICE", declared.serviceInfo.permission)
-        assertEquals("花有谱个人账本 · 页面识别", declared.loadLabel(app.packageManager).toString())
+        assertEquals("ExpenseTracker · 页面识别", declared.loadLabel(app.packageManager).toString())
     }
 }

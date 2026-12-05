@@ -84,6 +84,38 @@ class ScreenshotStorageHostTest {
         assertTrue(imageDirectory.listFiles()!!.isEmpty())
     }
 
+    @Test fun backupsRestoreDedupWithoutPixels() {
+        val bytes = byteArrayOf(9,3,7)
+        val payment = bill(bytes)
+        val channels = net.ankio.ledger.capture.ChannelSettings(context)
+        val json = LedgerBackup.encode(ledger,channels)
+        val output = java.io.ByteArrayOutputStream()
+        LedgerArchive.write(ledger,channels,output)
+        val jsonHistory = org.json.JSONObject(json).getJSONObject("histories").getJSONArray(payment.uid).getJSONObject(0)
+        assertTrue(jsonHistory.isNull("image"))
+        assertEquals(ScreenshotStore.digest(bytes),jsonHistory.getString("frameHash"))
+        jsonHistory.put("frameHash","malformed")
+        val original = org.json.JSONObject(json)
+        original.getJSONObject("histories").getJSONArray(payment.uid).put(0,jsonHistory)
+        assertTrue(runCatching { LedgerBackup.decode(original.toString().byteInputStream()) }.isFailure)
+
+        fun verifyRestoredPayment() {
+            val restored = ledger.all().single()
+            assertEquals(payment.uid,restored.uid)
+            assertEquals(IngestResult.DuplicateSkipped,ledger.ingest(payment.capture,payment.bill,screenshot=bytes))
+            assertEquals(1,ledger.captureHistory(restored.id).size)
+            assertEquals(0,images.stats().getInt("count"))
+            ledger.delete(restored.id)
+        }
+        ledger.delete(payment.id)
+        assertEquals(1,LedgerBackup.restore(ledger,LedgerBackup.decode(json.byteInputStream())))
+        verifyRestoredPayment()
+        LedgerArchive.read(output.toByteArray().inputStream(),context.cacheDir).use {
+            assertEquals(1,LedgerArchive.restore(ledger,it))
+        }
+        verifyRestoredPayment()
+    }
+
     @Test fun upgradesV14AndKeepsFrameDigest() {
         images.setRetentionDays(1)
         val bytes = byteArrayOf(9,8,7)

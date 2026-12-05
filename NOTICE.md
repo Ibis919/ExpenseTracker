@@ -1,10 +1,10 @@
 # 来源与第三方许可
 
-自 2026-10-31 起，本项目代码以 **GPL-3.0-only** 开源，全文见 [LICENSE](LICENSE)。范围包括本项目有权许可的应用、核心逻辑、测试、脚本及文档。第三方文件保留原有许可和署名，不将基础库、识别模型或商标声明为自研或独占所有。
+ExpenseTracker 新版以 **GPL-3.0-only** 开源，全文见 [LICENSE](LICENSE)。第三方文件适用各自许可，原作者署名和商标权归属见下文。
 
-历史 GPL 授权保持有效。0.5.62 起曾使用的限制性声明属于历史状态，不限制当前 GPL 授权。项目曾使用「知余记账」「慧铭记账」名称，并曾预览「账小伴」品牌，自 2026-11-04 起正式更名为「花有谱」；改名不改变既有许可、作者署名和用户数据格式。
+上游花有谱项目自 2026-10-31 起以 GPL-3.0-only 发行。它曾使用「知余记账」「慧铭记账」名称，并曾预览「账小伴」品牌，自 2026-11-04 起更名为「花有谱」。上游历史 GPL 授权仍然有效。
 
-## 花有谱个人版
+## ExpenseTracker 新底座
 
 本版从 [AldenHe/huayoupu-ledger v0.5.114-v6](https://github.com/AldenHe/huayoupu-ledger/tree/ea07c243198887b5c1131d29268c8ed0f7c0c13e) 派生，非花有谱官方发行。2026-12-05 的定制修改包括旧账导入与只读档案、识别截图保留策略、离线导出 APK、独立包名及精简账户新建入口。保留上游 GPL-3.0-only 与第三方声明。与 [ExpenseTracker v0.13.0](https://github.com/Ibis919/ExpenseTracker/tree/v0.13.0) 相关的适配保留[原 MIT 声明](app/src/main/assets/licenses/expensetracker-MIT.txt)。
 

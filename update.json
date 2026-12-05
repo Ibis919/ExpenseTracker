@@ -1,0 +1,5 @@
+{
+  "version": "0.13.0",
+  "notes": "新增银行 CSV 流水导入：先预览、再勾选追加，疑似重复默认不选。统计页新增近六个月现金流报告，内部转账不重复计入。设置 → 关于可离线导出当前安装的 APK；安装包不含账本。从旧版升级请先另存完整 JSON 备份，再直接覆盖安装，不要卸载。",
+  "apkUrl": "https://gcore.jsdelivr.net/gh/Ibis919/ExpenseTracker@v0.13.0/apk/latest.apk"
+}
