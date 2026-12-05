@@ -12,16 +12,23 @@ import org.junit.runner.RunWith
 import java.util.UUID
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LedgerIdentity056Test {
     private val context=ApplicationProvider.getApplicationContext<Context>()
     private val name="identity056-${UUID.randomUUID()}.db"
-    private val store=LedgerStore(context,name)
+    private val imageNamespace="$name-images"
+    private val images=ScreenshotStore(context,imageNamespace)
+    private val store=LedgerStore(context,name,images)
     private val now=System.currentTimeMillis()
     private fun capture(text:String,origin:String="com.taobao.taobao")=Capture(Source.OCR,origin,text,now)
     private fun bill(id:String?)=ParsedBill(2250,Direction.EXPENSE,"测试店铺","购物",now,id,true,"",true)
-    @After fun cleanup() { store.all().forEach { store.delete(it.id) };store.close();context.deleteDatabase(name) }
+    @After fun cleanup() {
+        store.all().forEach { store.delete(it.id) };store.close();context.deleteDatabase(name)
+        images.close();context.deleteDatabase("$imageNamespace.db")
+        File(context.filesDir,imageNamespace).deleteRecursively();context.deleteSharedPreferences("${imageNamespace}_policy")
+    }
 
     @Test fun cooccurringScopedIdsLinkTaobaoAndAlipayAndPersistAcrossReopen() {
         val first=(store.ingest(capture("订单编号 TBORDER0001"),bill("TBORDER0001"),screenshot=byteArrayOf(1)) as IngestResult.Saved).record
@@ -30,7 +37,7 @@ class LedgerIdentity056Test {
         assertEquals(setOf(TransactionIdentity("app:com.taobao.taobao","TBORDER0001"),TransactionIdentity("alipay","APTRADE0001")),store.get(first.id)!!.identities.toSet())
         assertEquals(2,store.captureHistory(first.id).size)
         store.close()
-        LedgerStore(context,name).use { reopened->
+        LedgerStore(context,name,images).use { reopened->
             assertEquals(IngestResult.DuplicateSkipped,reopened.ingest(capture("支付宝交易号 APTRADE0001","com.eg.android.AlipayGphone"),bill("APTRADE0001")))
             assertEquals(first.id,reopened.matchingIdentity(capture("支付宝交易号 APTRADE0001","com.eg.android.AlipayGphone"),bill("APTRADE0001"))!!.id);assertEquals(1,reopened.all().size)
         }
@@ -62,7 +69,7 @@ class LedgerIdentity056Test {
         store.ingest(capture("淘宝订单号 TBORDER0001\n支付宝交易号 APTRADE0001","com.eg.android.AlipayGphone"),bill("APTRADE0001"))
         val bytes=ByteArrayOutputStream();LedgerArchive.write(store,ChannelSettings(context),bytes)
         val otherName="identity-dest-${UUID.randomUUID()}.db"
-        LedgerStore(context,otherName).use { other->
+        LedgerStore(context,otherName,images).use { other->
             LedgerArchive.read(ByteArrayInputStream(bytes.toByteArray()),context.cacheDir).use { backup->LedgerArchive.restore(other,backup) }
             assertEquals(store.all().single().identities,other.all().single().identities)
             assertEquals(IngestResult.DuplicateSkipped,other.ingest(capture("订单编号 TBORDER0001"),bill("TBORDER0001")))
@@ -77,8 +84,8 @@ class LedgerIdentity056Test {
         db.execSQL("CREATE TABLE records_v7 AS SELECT id,uid,source,origin,raw_text,received_at,amount,direction,merchant,category,occurred_at,transaction_id,reliable,time_explicit,state,reason,duplicate_id,note,refund_provider,refund_original,refund_amount,refund_mode,refund_id FROM records")
         db.execSQL("DROP TABLE records");db.execSQL("ALTER TABLE records_v7 RENAME TO records")
         db.execSQL("DROP TABLE record_identities");db.execSQL("DROP TABLE record_deletions");db.version=7;store.close()
-        LedgerStore(context,name).use { upgraded->
-            assertEquals(14,upgraded.readableDatabase.version)
+        LedgerStore(context,name,images).use { upgraded->
+            assertEquals(15,upgraded.readableDatabase.version)
             assertEquals(original.uid,upgraded.get(original.id)!!.uid)
             assertEquals(2,upgraded.get(original.id)!!.identities.size)
             assertEquals(original.id,upgraded.matchingIdentity(capture("订单编号 TBORDER0001"),bill("TBORDER0001"))!!.id)
@@ -98,6 +105,7 @@ class LedgerIdentity056Test {
     }
 
     @Test fun boundedMediaMetadataIncludesOnlyRequestedBills() {
+        images.setRetentionDays(1)
         val first=(store.ingest(capture("订单编号 TBORDER0001"),bill("TBORDER0001"),screenshot=byteArrayOf(1),merchantIcon=byteArrayOf(9)) as IngestResult.Saved).record
         val second=(store.ingest(capture("订单编号 TBORDER0002"),bill("TBORDER0002").copy(merchant="另一家店"),screenshot=byteArrayOf(2),merchantIcon=byteArrayOf(8)) as IngestResult.Saved).record
         store.ingest(capture("订单编号 TBORDER0001 详情"),bill("TBORDER0001"),screenshot=byteArrayOf(3))

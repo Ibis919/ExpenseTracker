@@ -25,11 +25,13 @@ import java.util.zip.ZipOutputStream
 class LedgerArchiveTest {
     private val context=ApplicationProvider.getApplicationContext<Context>()
     private val stores=mutableListOf<Pair<String,LedgerStore>>()
+    private val imageNamespace="archive-images-${UUID.randomUUID()}"
+    private val screenshots=ScreenshotStore(context,imageNamespace)
     private val cache=File(context.cacheDir,"archive-test-${UUID.randomUUID()}").apply { mkdirs() }
     private val at=1_790_000_000_000L
     private fun store():LedgerStore {
         val name="archive-test-${UUID.randomUUID()}.db"
-        return LedgerStore(context,name).also { stores.add(name to it) }
+        return LedgerStore(context,name,screenshots).also { stores.add(name to it) }
     }
     private fun record(merchant:String="合成归档商户")=LedgerRecord(capture=Capture(Source.OCR,"com.taobao.taobao","合成实付款22.50",at),
         bill=ParsedBill(2250,Direction.EXPENSE,merchant,"购物",at,"synthetic-${UUID.randomUUID()}",true,"",true),state=RecordState.POSTED)
@@ -59,22 +61,40 @@ class LedgerArchiveTest {
 
     @After fun close() {
         stores.forEach { (name,store) -> store.all().forEach { store.delete(it.id) };store.close();context.deleteDatabase(name) }
+        screenshots.close();context.deleteDatabase("$imageNamespace.db")
+        File(context.filesDir,imageNamespace).deleteRecursively();context.deleteSharedPreferences("${imageNamespace}_policy")
         cache.listFiles()?.forEach { file -> file.listFiles()?.forEach { it.delete() };file.delete() };cache.delete()
     }
 
-    @Test fun zipDeduplicatesImagesAndRestoresUidIconHistoryWithoutOverwritingEditsOrPermissions() {
+    @Test fun zipOmitsTemporaryScreenshotsAndRestoresUidIconAndHistoryWithoutOverwritingEdits() {
+        screenshots.setRetentionDays(1)
         val source=store();val target=store();val shared=image();val icon=image(8)
         val original=record();val other=record("另一个归档商户")
         val account=LedgerAccount(name="归档银行卡",amountCents=123456,kind="bank_icbc")
         val category=CustomCategory("归档自定义分类",Direction.EXPENSE)
         source.merge(listOf(original,other),listOf(account),listOf(category));val saved=source.all().associateBy { it.uid }
-        listOf(original,other).forEach { r -> source.restoreHistory(saved.getValue(r.uid).id,listOf(
-            RestoredCaptureHistory(RecordCaptureHistory(1,at,"payment",2250,0,"原始截图",true),shared))) }
+        val capturedAt=System.currentTimeMillis()
+        listOf(original,other).forEach { r ->
+            val id=saved.getValue(r.uid).id
+            source.restoreHistory(id,listOf(RestoredCaptureHistory(
+                RecordCaptureHistory(1,capturedAt,"payment",2250,0,"原始截图",true),shared)))
+            assertArrayEquals(shared,source.historyScreenshot(id,1))
+        }
+        assertEquals(1,screenshots.stats().getInt("count"))
         source.restoreMerchantIcon(saved.getValue(original.uid).id,icon)
         val channels=ChannelSettings(context);val enabled=channels.enabled(ChannelSettings.Channel.OCR)
         val automatic=channels.automaticEnabled();val applications=channels.selectedAutoPackages()
         val encoded=archive(source)
-        assertEquals(1,entries(encoded).keys.count { it.startsWith("images/") })
+        val contents=entries(encoded)
+        val manifest=JSONObject(contents.getValue("manifest.json").toString(Charsets.UTF_8))
+        assertEquals(1,contents.keys.count { it.startsWith("images/") })
+        assertArrayEquals(icon,contents.getValue("images/${manifest.getJSONObject("merchantIcons").getString(original.uid)}.bin"))
+        val histories=manifest.getJSONObject("ledger").getJSONObject("histories")
+        for(uid in saved.keys) {
+            val history=histories.getJSONArray(uid).getJSONObject(0)
+            assertTrue(history.has("asset") && history.isNull("asset"))
+            assertTrue(history.has("image") && history.isNull("image"))
+        }
         LedgerArchive.read(ByteArrayInputStream(encoded),cache).use { prepared ->
             assertEquals(2,prepared.recordCount);assertFalse(prepared.legacy)
             assertEquals(2,LedgerArchive.restore(target,prepared))
@@ -82,7 +102,11 @@ class LedgerArchiveTest {
             assertEquals(setOf(original.uid,other.uid),restored.keys)
             assertEquals(account,target.accounts().single().copy(id=0))
             assertEquals(listOf(category),target.customCategories())
-            assertNull(target.historyScreenshot(restored.getValue(original.uid).id,1))
+            for((uid,row) in restored) {
+                assertEquals(2250L,row.bill.amountCents)
+                assertEquals(source.captureHistory(saved.getValue(uid).id).single().copy(hasScreenshot=false),target.captureHistory(row.id).single())
+                assertNull(target.historyScreenshot(row.id,1))
+            }
             assertArrayEquals(icon,target.merchantIcon(restored.getValue(original.uid).id))
             target.saveEdited(restored.getValue(original.uid).copy(note="本机修改"))
             assertEquals(0,LedgerArchive.restore(target,prepared))

@@ -23,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
@@ -258,12 +259,14 @@ class MerchantIconTest {
 
     @Test fun versionThreeMigrationPreservesBillsScreenshotsAndAddsEmptyIcons() {
         val name = "merchant-migration-${UUID.randomUUID()}.db"
-        var store = LedgerStore(app, name)
+        val imageNamespace = "$name-images"
+        val images = ScreenshotStore(app, imageNamespace)
+        var store = LedgerStore(app, name, images)
         val bitmap = fixture()
         try {
             val image = jpeg(bitmap)
             val parsed = SyntheticRecognition.parseRecognition(bill().toString()).bill!!
-            val saved = (store.ingest(Capture(Source.IMAGE, "image", "migration"), parsed, screenshot = image) as IngestResult.Saved).record
+            val saved = (store.ingest(Capture(Source.IMAGE, "image", "migration"), parsed) as IngestResult.Saved).record
             store.writableDatabase.execSQL("DROP TABLE merchant_icons")
             store.writableDatabase.execSQL("DROP TABLE merchant_icon_assets")
             // v3 kept screenshot bytes in capture_images, before the later reference-only layout.
@@ -273,11 +276,17 @@ class MerchantIconTest {
                 execSQL("INSERT INTO capture_images(record_id,image) VALUES (?,?)",arrayOf(saved.id,image))
             }
             store.close();LegacyLedgerSchemaFixture.project(app.getDatabasePath(name).path,3)
-            store = LedgerStore(app, name)
-            assertEquals(14, store.readableDatabase.version)
+            images.setRetentionDays(1)
+            store = LedgerStore(app, name, images)
+            assertEquals(15, store.readableDatabase.version)
             assertEquals(saved, store.get(saved.id)); assertArrayEquals(image, store.screenshot(saved.id))
             assertTrue(store.merchantIconIds().isEmpty())
-        } finally { store.close(); app.deleteDatabase(name); bitmap.recycle() }
+        } finally {
+            store.close(); app.deleteDatabase(name); bitmap.recycle()
+            images.close(); app.deleteDatabase("$imageNamespace.db")
+            File(app.filesDir, imageNamespace).deleteRecursively()
+            app.deleteSharedPreferences("${imageNamespace}_policy")
+        }
     }
 
     @Test fun previewVersionFourPngsMigrateIntoOneSharedAssetWithoutChangingBills() {
@@ -302,7 +311,7 @@ class MerchantIconTest {
             }
             store.close();LegacyLedgerSchemaFixture.project(app.getDatabasePath(name).path,4)
             store = LedgerStore(app, name)
-            assertEquals(14, store.readableDatabase.version)
+            assertEquals(15, store.readableDatabase.version)
             assertEquals(first, store.get(first.id)); assertEquals(second, store.get(second.id))
             assertArrayEquals(store.merchantIcon(first.id), store.merchantIcon(second.id))
             assertNotNull(MerchantIconEncoding.mime(store.merchantIcon(first.id)!!))
@@ -426,6 +435,8 @@ class MerchantIconTest {
             ids += saved.id
             val before = app.store.merchantIconIds()
             assertTrue(saved.id in before)
+            assertEquals(0, app.screenshots.retentionDays())
+            assertNull(app.store.screenshot(saved.id))
             assertEquals(IngestResult.DuplicateSkipped, processor.process(bitmap, Source.OCR, "com.tencent.mm") { true })
             assertEquals(before, app.store.merchantIconIds())
             assertEquals(IngestResult.Ignored, app.coordinator.acceptRecognition(Capture(Source.OCR, "com.tencent.mm", "cancelled"),

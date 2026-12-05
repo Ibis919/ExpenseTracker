@@ -264,7 +264,7 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
-        ledger.scope.launch { ledger.screenshots.cleanup(); ledger.changed() }
+        ledger.scope.launch { ledger.taskRecovery.await(); ledger.screenshots.cleanup(); ledger.changed() }
         // Restore a previously enabled listener after an update/process stop. No new consent.
         captureRestoreResumed=true;restoreEnabledCapture(++captureRestoreEpoch)
         if(ledger.executionLog.active())ledger.executionLog.event("system","permissions","activity_resumed",net.ankio.ledger.data.RecognitionDiagnostics.permissions(ledger))

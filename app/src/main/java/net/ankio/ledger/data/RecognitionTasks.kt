@@ -9,7 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Recognition attempts are durable local data, independently of a valid financial transaction. */
-class RecognitionTasks(context:Context,private val name:String="recognition.db",private val screenshots:ScreenshotStore=ScreenshotStore.get(context)):SQLiteOpenHelper(context,name,null,3) {
+class RecognitionTasks(context:Context,private val name:String="recognition.db",private val screenshots:ScreenshotStore=ScreenshotStore.get(context)):SQLiteOpenHelper(context,name,null,4) {
     private fun imageOwner(id:Long)="task:$name:$id"
     override fun onOpen(db:SQLiteDatabase) {
         super.onOpen(db)
@@ -18,11 +18,12 @@ class RecognitionTasks(context:Context,private val name:String="recognition.db",
         db.execSQL("CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status,id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS tasks_record ON tasks(record_id,id DESC)")
         var migratedBytes=0L
-        db.rawQuery("SELECT id,length(image),created_at,status FROM tasks WHERE image IS NOT NULL",null).use { c ->
+        db.rawQuery("SELECT id,length(image),created_at,status,origin FROM tasks WHERE image IS NOT NULL",null).use { c ->
             while(c.moveToNext()) {
                 val image=LegacyScreenshots.read(db,"tasks","id",c.getLong(0),c.getInt(1))
-                screenshots.put(imageOwner(c.getLong(0)),image,c.getLong(2),c.getString(3))
-                db.execSQL("UPDATE tasks SET image=NULL WHERE id=?",arrayOf(c.getLong(0)))
+                val hash = screenshots.put(imageOwner(c.getLong(0)),image,c.getLong(2),c.getString(3))
+                db.execSQL("UPDATE tasks SET image=NULL, frame_hash=? WHERE id=?",
+                    arrayOf(hash.takeIf { c.getString(4).startsWith("payment_auto:") && c.getString(3) in FRAME_STATES }, c.getLong(0)))
                 migratedBytes+=image.size
             }
         }
@@ -36,9 +37,23 @@ class RecognitionTasks(context:Context,private val name:String="recognition.db",
     override fun onCreate(db:SQLiteDatabase) { db.execSQL("""CREATE TABLE tasks(
         id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, origin TEXT NOT NULL,
         created_at INTEGER NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL,
-        record_id INTEGER, image BLOB, diagnostic TEXT NOT NULL DEFAULT '{}')""") }
+        record_id INTEGER, image BLOB, diagnostic TEXT NOT NULL DEFAULT '{}', frame_hash TEXT)""") }
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
         if(oldVersion<2)db.execSQL("ALTER TABLE tasks ADD COLUMN diagnostic TEXT NOT NULL DEFAULT '{}'")
+        if(oldVersion<4) {
+            val hasFrameHash = db.rawQuery("PRAGMA table_info(tasks)",null).use { c ->
+                generateSequence { if(c.moveToNext()) c.getString(1) else null }.any { it == "frame_hash" }
+            }
+            if(!hasFrameHash) db.execSQL("ALTER TABLE tasks ADD COLUMN frame_hash TEXT")
+            db.rawQuery("SELECT id,status FROM tasks WHERE origin LIKE 'payment_auto:%' AND frame_hash IS NULL", null).use { c ->
+                while(c.moveToNext()) {
+                    val id = c.getLong(0)
+                    if(c.getString(1) !in FRAME_STATES) continue
+                    val hash = screenshots.fingerprint(imageOwner(id)) ?: continue
+                    db.execSQL("UPDATE tasks SET frame_hash=? WHERE id=?",arrayOf(hash,id))
+                }
+            }
+        }
     }
     /** Bounded technical outcomes only; never store credentials, response bodies or bill text here. */
     @Synchronized fun diagnose(id:Long,key:String,value:String) {
@@ -60,6 +75,7 @@ class RecognitionTasks(context:Context,private val name:String="recognition.db",
         require(status in STATUSES)
         val updated=writableDatabase.update("tasks",ContentValues().apply {
             put("status",status);put("message",message.take(500));if(recordId!=null) put("record_id",recordId)
+            if(status !in FRAME_STATES) putNull("frame_hash")
         },"id=?"+(if(status in setOf("FAILED","CANCELLED")) " AND status IN ('CAPTURING','QUEUED','RECOGNIZING')" else ""),arrayOf(id.toString()))==1
         if(updated) {
             screenshots.state(imageOwner(id),status)
@@ -73,12 +89,13 @@ class RecognitionTasks(context:Context,private val name:String="recognition.db",
     @Synchronized fun queued(id:Long,image:ByteArray):Boolean = storeImage(id,image,"QUEUED","已获取截图，等待识别")
     private fun storeImage(id:Long,image:ByteArray,status:String,message:String):Boolean {
         require(image.isNotEmpty()&&image.size<=5*1024*1024)
-        val createdAt=readableDatabase.rawQuery("SELECT created_at FROM tasks WHERE id=? AND status IN ('CAPTURING','QUEUED','RECOGNIZING')",arrayOf(id.toString())).use {
-            if(it.moveToFirst())it.getLong(0) else return false
+        val (createdAt, origin) = readableDatabase.rawQuery("SELECT created_at,origin FROM tasks WHERE id=? AND status IN ('CAPTURING','QUEUED','RECOGNIZING')",arrayOf(id.toString())).use {
+            if(it.moveToFirst()) it.getLong(0) to it.getString(1) else return false
         }
-        screenshots.put(imageOwner(id),image,createdAt,status)
+        val hash = screenshots.put(imageOwner(id),image,createdAt,status)
         return writableDatabase.update("tasks",ContentValues().apply {
             putNull("image");put("status",status);put("message",message)
+            if(origin.startsWith("payment_auto:")) put("frame_hash",hash)
         },"id=? AND status IN ('CAPTURING','QUEUED','RECOGNIZING')",arrayOf(id.toString()))==1
     }
     fun pendingQueued():List<Pair<Long,String>> = readableDatabase.rawQuery("SELECT id,origin FROM tasks WHERE status='QUEUED' ORDER BY id",null).use { c ->
@@ -98,18 +115,18 @@ class RecognitionTasks(context:Context,private val name:String="recognition.db",
     /** Upgrade bridge for old tasks without a native identity. Same image alone is
      * insufficient: require the same application AND native window within this boot. */
     fun legacyFrameRecords(id:Long):List<Long> {
-        val current=readableDatabase.rawQuery("SELECT origin,diagnostic FROM tasks WHERE id=?",arrayOf(id.toString())).use {
+        val current=readableDatabase.rawQuery("SELECT origin,diagnostic,frame_hash FROM tasks WHERE id=?",arrayOf(id.toString())).use {
             if(!it.moveToFirst())return emptyList()
-            it.getString(0) to JSONObject(it.getString(1)).optString("window")
+            Triple(it.getString(0),JSONObject(it.getString(1)).optString("window"),it.getString(2))
         }
         if(!current.first.startsWith("payment_auto:") || !Regex("[A-Za-z0-9_.]+; id=[0-9]+; automatic=true").matches(current.second))return emptyList()
-        val hash=screenshots.fingerprint(imageOwner(id))?:return emptyList()
+        val hash = current.third ?: return emptyList()
         val bootStart=System.currentTimeMillis()-android.os.SystemClock.elapsedRealtime()
-        return readableDatabase.rawQuery("SELECT id,record_id,diagnostic FROM tasks WHERE id<? AND origin=? AND created_at>=? AND status IN ('SUCCEEDED','REVIEW') AND record_id IS NOT NULL ORDER BY id DESC LIMIT 128",
+        return readableDatabase.rawQuery("SELECT id,record_id,diagnostic,frame_hash FROM tasks WHERE id<? AND origin=? AND created_at>=? AND status IN ('SUCCEEDED','REVIEW') AND record_id IS NOT NULL ORDER BY id DESC LIMIT 128",
             arrayOf(id.toString(),current.first,bootStart.toString())).use { c ->
             buildList { while(c.moveToNext()) {
                 val detail=JSONObject(c.getString(2))
-                if(!detail.has("payment_identity") && detail.optString("window")==current.second && screenshots.fingerprint(imageOwner(c.getLong(0)))==hash)add(c.getLong(1))
+                if(c.getString(3)==hash && !detail.has("payment_identity") && detail.optString("window")==current.second)add(c.getLong(1))
             } }
         }
     }
@@ -148,7 +165,7 @@ class RecognitionTasks(context:Context,private val name:String="recognition.db",
             while(c.moveToNext()) screenshots.release(imageOwner(c.getLong(0)))
         }
         writableDatabase.update("tasks",ContentValues().apply {
-            putNull("record_id");put("status","SKIPPED");put("message",message)
+            putNull("record_id");putNull("frame_hash");put("status","SKIPPED");put("message",message)
         },"record_id=?",arrayOf(recordId.toString()))
     }
     fun snapshot(limit:Int=200,start:Long?=null,end:Long?=null):JSONArray=readableDatabase.rawQuery("SELECT id,source,origin,created_at,status,message,record_id,image IS NOT NULL,diagnostic FROM tasks"+
@@ -184,5 +201,8 @@ class RecognitionTasks(context:Context,private val name:String="recognition.db",
             update(id,if(resume)"QUEUED" else "FAILED",if(resume)"已恢复截图，等待识别" else "上次识别被系统中断，请重新摇动或导入截图")
         }
     }
-    companion object { val STATUSES=setOf("CAPTURING","QUEUED","RECOGNIZING","SUCCEEDED","REVIEW","FAILED","NO_BILL","DUPLICATE","CANCELLED","SKIPPED") }
+    companion object {
+        private val FRAME_STATES = RecognitionImagePolicy.active + setOf("SUCCEEDED", "REVIEW")
+        val STATUSES = FRAME_STATES + setOf("FAILED", "NO_BILL", "DUPLICATE", "CANCELLED", "SKIPPED")
+    }
 }

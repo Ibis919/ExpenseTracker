@@ -25,7 +25,7 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
     /** The file is durable before its reference or the caller's legacy BLOB is changed. */
     @Synchronized fun put(owner: String, image: ByteArray, createdAt: Long, state: String): String {
         require(image.isNotEmpty() && image.size <= 5 * 1024 * 1024)
-        val hash = MessageDigest.getInstance("SHA-256").digest(image).joinToString("") { "%02x".format(it) }
+        val hash = digest(image)
         val now = System.currentTimeMillis()
         // An imported capture can have an erroneous future timestamp. Never extend its life.
         val referenceAt = minOf(createdAt,now)
@@ -90,9 +90,6 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
     fun fingerprint(owner:String):String?=readableDatabase.rawQuery("SELECT hash FROM refs WHERE owner=?",arrayOf(owner)).use {
         if(it.moveToFirst())it.getString(0) else null
     }
-
-    fun matches(owner:String,image:ByteArray):Boolean = fingerprint(owner)==
-        MessageDigest.getInstance("SHA-256").digest(image).joinToString("") { "%02x".format(it) }
 
     @Synchronized fun state(owner: String, state: String) {
         val now = System.currentTimeMillis()
@@ -182,6 +179,9 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
     private fun file(hash: String) = File(directory, "$hash.jpg")
 
     companion object {
+        internal fun digest(image: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(image).joinToString("") { "%02x".format(it) }
+
         const val MAX_BYTES = 500L * 1024 * 1024
         private val ASSET_NAME = Regex("[a-f0-9]{64}\\.jpg")
         private const val ACTIVE_SQL = "'CAPTURING','QUEUED','RECOGNIZING'"

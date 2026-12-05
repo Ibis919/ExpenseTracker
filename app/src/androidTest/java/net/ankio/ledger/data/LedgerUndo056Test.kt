@@ -14,23 +14,34 @@ import java.util.UUID
 class LedgerUndo056Test {
     private val context=ApplicationProvider.getApplicationContext<Context>()
     private val name="undo056-${UUID.randomUUID()}.db"
-    private val images=ScreenshotStore(context,"undo-images-${UUID.randomUUID()}")
+    private val imageNamespace="undo-images-${UUID.randomUUID()}"
+    private val images=ScreenshotStore(context,imageNamespace)
     private var store=LedgerStore(context,name,images)
     private val now=System.currentTimeMillis()
     private val capture=Capture(Source.OCR,"com.eg.android.AlipayGphone","交易号 UNDO-ORDER-0001",now)
     private val bill=ParsedBill(1000,Direction.EXPENSE,"测试店铺","购物",now,"UNDO-ORDER-0001",true,"",true)
     private val image=byteArrayOf(1,2,3)
     private fun record()=(store.ingest(capture,bill,screenshot=image) as IngestResult.Saved).record
-    @After fun cleanup() { store.purgeExpiredDeletes(Long.MAX_VALUE);store.all().forEach { store.delete(it.id) };store.close();context.deleteDatabase(name);images.close() }
+    @After fun cleanup() {
+        store.purgeExpiredDeletes(Long.MAX_VALUE);store.all().forEach { store.delete(it.id) };store.close()
+        context.deleteDatabase(name);images.close();context.deleteDatabase("$imageNamespace.db")
+        java.io.File(context.filesDir,imageNamespace).deleteRecursively();context.deleteSharedPreferences("${imageNamespace}_policy")
+    }
 
-    @Test fun deletedBillImmediatelyLeavesTotalsAndReturnsWithSameEvidenceOnUndo() {
+    @Test fun deletedBillLeavesTotalsAndUndoRestoresHistoryAfterTemporaryImageCleanup() {
+        images.setRetentionDays(1)
         val record=record()
+        val history=store.captureHistory(record.id).single()
+        assertArrayEquals(image,store.historyScreenshot(record.id,1))
         assertTrue(store.softDelete(record.id,now));assertNull(store.get(record.id));assertTrue(store.all().isEmpty())
         assertTrue(store.posted(now-1,now+1).isEmpty())
-        assertNull(store.screenshot(record.id));assertEquals(1,store.captureHistory(record.id).size)
+        assertArrayEquals(image,store.screenshot(record.id));assertEquals(history,store.captureHistory(record.id).single())
         images.cleanup(maxBytes=0);assertNull(store.screenshot(record.id))
+        assertEquals(0,images.stats().getInt("count"))
         assertTrue(store.undoDelete(record.id,now+1000));assertEquals(record.uid,store.get(record.id)!!.uid)
         assertNull(store.historyScreenshot(record.id,1));assertEquals(1,store.all().size)
+        assertEquals(history.copy(hasScreenshot=false),store.captureHistory(record.id).single())
+        assertEquals(1000L,store.posted(now-1,now+1).single().bill.amountCents)
         assertFalse(store.undoDelete(record.id,now+2000))
     }
 

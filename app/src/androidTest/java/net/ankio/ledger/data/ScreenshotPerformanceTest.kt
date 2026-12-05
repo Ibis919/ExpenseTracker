@@ -50,7 +50,8 @@ class ScreenshotPerformanceTest {
         val db=store.writableDatabase
         db.beginTransaction()
         try {
-            for(sequence in 1..300)db.execSQL("INSERT INTO capture_history VALUES(?,?,?,?,?,?,?,?,?,?)",
+            for(sequence in 1..300)db.execSQL("""INSERT INTO capture_history(record_id,sequence,at,kind,amount,refunded,
+                raw_text,refund_mode,refund_id,refund_amount) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 arrayOf<Any?>(id,sequence,now,if(sequence==1)"payment" else "payment_supplement",100,0,"合成原文".repeat(100),"cumulative",null,null))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }

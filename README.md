@@ -2,9 +2,9 @@
 
 个人版基于 [花有谱 v0.5.114-v6](https://github.com/AldenHe/huayoupu-ledger/tree/ea07c243198887b5c1131d29268c8ed0f7c0c13e)，沿用它的账本、资产、统计、离线识别及备份界面。新建账户支持微信、支付宝、现金和自定义。
 
-**[下载个人版 v0.14.1](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.14.1)**，适用于 Android 11 及以上的 ARM64 手机。个人版可以与 [ExpenseTracker v0.13.0](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.13.0) 并排安装。试装过个人版 v0.14.0 的用户可覆盖安装并继续使用自己的新版账本。
+**[下载个人版 v0.14.2](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.14.2)**，适用于 Android 11 及以上的 ARM64 手机。个人版可以与 [ExpenseTracker v0.13.0](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.13.0) 并排安装。装过个人版 v0.14.0 或 v0.14.1 的用户可覆盖安装并继续使用自己的新版账本。
 
-[隐私政策](app/src/main/assets/policies/privacy.txt) · [使用条款](app/src/main/assets/policies/terms.txt) · [版本说明](docs/releases/v0.14.1.md) · [第三方许可](NOTICE.md)
+[隐私政策](app/src/main/assets/policies/privacy.txt) · [使用条款](app/src/main/assets/policies/terms.txt) · [版本说明](docs/releases/v0.14.2.md) · [第三方许可](NOTICE.md)
 
 ## 先把旧账搬过来
 
@@ -23,7 +23,7 @@
 
 ## 构建与来源
 
-本版本包名为 `com.ibis.expense.personal`，versionCode `35`。Release 提供签名 APK、SHA-256 和对应的完整源码 ZIP。旧版 `com.ibis.expense` 使用独立更新渠道。
+本版本包名为 `com.ibis.expense.personal`，versionCode `36`。Release 提供签名 APK、SHA-256 和对应的完整源码 ZIP。旧版 `com.ibis.expense` 使用独立更新渠道。
 
 构建需要 JDK 21、Android SDK 36、Python 和 Node.js；先运行 `python scripts/prepare-ledger-build.py --abi arm64-v8a` 准备哈希锁定的 OCR 依赖，再运行 `./gradlew -PledgerAbi=arm64-v8a :core:test :app:testDebugUnitTest :app:assembleRelease :app:lintVitalRelease`（Windows 使用 `gradlew.bat`）。未签名的构建产物不能直接安装；本地签名后再分发。详见[改动与验收说明](docs/personal-migration.md)。
 

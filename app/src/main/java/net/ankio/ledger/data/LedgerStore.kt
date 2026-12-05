@@ -39,7 +39,7 @@ sealed class IngestResult {
 
 data class DeletedRecord(val id:Long,val expiresAt:Long)
 
-class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 14) {
+class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 15) {
     internal val reimbursementContext: Context = context.applicationContext
     internal val reimbursementDirectory = java.io.File(context.filesDir, "reimbursement-originals/" + UUID.nameUUIDFromBytes(name.toByteArray()).toString())
     private fun imageOwner(id: Long) = "ledger:$name:$id"
@@ -52,13 +52,23 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         db.rawQuery("SELECT i.record_id,length(i.image),r.received_at FROM capture_images i JOIN records r ON i.record_id=r.id WHERE i.image IS NOT NULL",null).use { c ->
             while(c.moveToNext()) {
                 val image=LegacyScreenshots.read(db,"capture_images","record_id",c.getLong(0),c.getInt(1))
-                screenshots.put(imageOwner(c.getLong(0)),image,c.getLong(2),"HISTORY")
-                db.execSQL("UPDATE capture_images SET image=NULL WHERE record_id=?",arrayOf(c.getLong(0)))
+                val id = c.getLong(0)
+                val hash = screenshots.put(imageOwner(id),image,c.getLong(2),"HISTORY")
+                db.execSQL("UPDATE capture_history SET frame_hash=? WHERE record_id=? AND sequence=1",arrayOf(hash,id))
+                db.execSQL("UPDATE capture_images SET image=NULL WHERE record_id=?",arrayOf(id))
                 migratedBytes+=image.size
             }
         }
-        db.rawQuery("SELECT h.record_id,h.sequence,d.record_id FROM capture_history h LEFT JOIN record_deletions d ON d.record_id=h.record_id", null).use { c ->
-            while(c.moveToNext()) screenshots.state(historyOwner(c.getLong(0),c.getInt(1)),if(c.isNull(2))"HISTORY" else "UNDO")
+        db.rawQuery("SELECT h.record_id,h.sequence,d.record_id,h.frame_hash FROM capture_history h LEFT JOIN record_deletions d ON d.record_id=h.record_id", null).use { c ->
+            while(c.moveToNext()) {
+                val id = c.getLong(0)
+                val sequence = c.getInt(1)
+                val owner = historyOwner(id,sequence)
+                if(c.isNull(3)) screenshots.fingerprint(owner)?.let { hash ->
+                    db.execSQL("UPDATE capture_history SET frame_hash=? WHERE record_id=? AND sequence=?",arrayOf(hash,id,sequence))
+                }
+                screenshots.state(owner,if(c.isNull(2))"HISTORY" else "UNDO")
+            }
         }
         LegacyScreenshots.compact(db,migratedBytes)
     }
@@ -79,6 +89,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         createCaptureImages(db)
         createMerchantIcons(db)
         createRefunds(db)
+        db.execSQL("ALTER TABLE capture_history ADD COLUMN frame_hash TEXT")
         createIdentitiesAndUndo(db)
         ReimbursementStore.createSchema(db)
         AccountPostings.create(db)
@@ -86,10 +97,16 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        check(oldVersion in 1..14 && newVersion==15) { "Unsupported database migration $oldVersion → $newVersion" }
         if(oldVersion<13)upgradeLegacy(db,oldVersion,13)
-        check(oldVersion in 1..13 && newVersion==14) { "Unsupported database migration $oldVersion → $newVersion" }
-        AccountPostings.create(db)
-        AccountTransfers.createSchema(db)
+        if(oldVersion<14) {
+            AccountPostings.create(db)
+            AccountTransfers.createSchema(db)
+        }
+        val hasFrameHash = db.rawQuery("PRAGMA table_info(capture_history)",null).use { c ->
+            generateSequence { if(c.moveToNext()) c.getString(1) else null }.any { it == "frame_hash" }
+        }
+        if(!hasFrameHash) db.execSQL("ALTER TABLE capture_history ADD COLUMN frame_hash TEXT")
     }
 
     private fun upgradeLegacy(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
@@ -365,9 +382,10 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                         paymentProvider(it.capture) == paymentProvider(capture) &&
                         paymentProvider(capture) != null && it.bill.refund!!.originalAmountCents == bill.amountCents
                 } else emptyList()
+            val frameHash = screenshot?.let(ScreenshotStore::digest)
             val refundedOriginal = refundedOriginals.singleOrNull { old ->
                     (!bill.transactionId.isNullOrBlank() && old.bill.transactionId==bill.transactionId) ||
-                        (screenshot!=null && screenshots.matches(imageOwner(old.id),screenshot) &&
+                        (frameHash!=null && historyFrameHash(db,old.id,1)==frameHash &&
                             (bill.transactionId.isNullOrBlank() || old.bill.transactionId.isNullOrBlank() || old.bill.transactionId==bill.transactionId))
                 }
             if (refundedOriginal != null) {
@@ -458,7 +476,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                 screenshots.put(imageOwner(id), screenshot, System.currentTimeMillis(), "HISTORY")
                 db.insertOrThrow("capture_images", null, ContentValues().apply { put("record_id", id) })
             }
-            insertHistory(db, id, RecordCaptureHistory(1,capture.receivedAt,"payment",bill.amountCents,0,capture.text,screenshot != null))
+            insertHistory(db, id, RecordCaptureHistory(1,capture.receivedAt,"payment",bill.amountCents,0,capture.text,screenshot != null),frameHash)
             linkMerchantIcon(db, id, bill.merchant, merchantIcon)
             db.setTransactionSuccessful()
             return IngestResult.Saved(requireNotNull(get(id)))
@@ -523,9 +541,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                 if(current.note.isNotBlank() && copy.note.isNotBlank() && current.note!=copy.note)continue
                 db.beginTransaction()
                 try {
-                    val entries=captureHistory(copy.id)
-                    if(entries.isEmpty())appendPaymentScreenshot(db,current,copy.capture,screenshot(copy.id))
-                    else entries.forEach { entry -> appendPaymentScreenshot(db,current,copy.capture.copy(text=entry.rawText,receivedAt=entry.at),historyScreenshot(copy.id,entry.sequence)) }
+                    mergeCaptureHistory(db,current,copy)
                     if(current.note.isBlank() && copy.note.isNotBlank())db.update("records",ContentValues().apply { put("note",copy.note) },"id=?",arrayOf(current.id.toString()))
                     if(MerchantNames.key(current.bill.merchant)==MerchantNames.key(copy.bill.merchant))linkMerchantIcon(db,current.id,current.bill.merchant,merchantIcon(copy.id))
                     delete(copy.id);merged[copy.id]=current.id
@@ -537,15 +553,26 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             val original=uniqueRepeatedPayment(pending.capture,pending.bill)?:continue
             val db=writableDatabase;db.beginTransaction()
             try {
-                val entries=captureHistory(pending.id)
-                if(entries.isEmpty())appendPaymentScreenshot(db,original,pending.capture,screenshot(pending.id))
-                else entries.forEach { entry -> appendPaymentScreenshot(db,original,pending.capture.copy(text=entry.rawText,receivedAt=entry.at),historyScreenshot(pending.id,entry.sequence)) }
+                mergeCaptureHistory(db,original,pending)
                 linkMerchantIcon(db,original.id,original.bill.merchant,merchantIcon(pending.id))
                 delete(pending.id);merged[pending.id]=original.id
                 db.setTransactionSuccessful()
             } finally { db.endTransaction() }
         }
         return merged
+    }
+
+    private fun mergeCaptureHistory(db: SQLiteDatabase, target: LedgerRecord, source: LedgerRecord) {
+        val entries = captureHistory(source.id)
+        if(entries.isEmpty()) {
+            appendPaymentScreenshot(db,target,source.capture,screenshot(source.id),preserveText=true)
+            return
+        }
+        for(entry in entries) {
+            val capture = source.capture.copy(text=entry.rawText, receivedAt=entry.at)
+            appendPaymentScreenshot(db,target,capture,historyScreenshot(source.id,entry.sequence),
+                frameHash=historyFrameHash(db,source.id,entry.sequence),preserveText=true)
+        }
     }
 
     @Synchronized fun repairMerchantLabel(id:Long,recognized:ParsedBill,icon:ByteArray?):Boolean {
@@ -712,30 +739,36 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             grouped
         }
 
-    private fun insertHistory(db: SQLiteDatabase, id: Long, entry: RecordCaptureHistory) {
+    private fun historyFrameHash(db: SQLiteDatabase, recordId: Long, sequence: Int): String? =
+        db.rawQuery("SELECT frame_hash FROM capture_history WHERE record_id=? AND sequence=?",
+            arrayOf(recordId.toString(), sequence.toString())).use { if(it.moveToFirst()) it.getString(0) else null }
+
+    private fun insertHistory(db: SQLiteDatabase, id: Long, entry: RecordCaptureHistory, frameHash: String? = null) {
         db.insertOrThrow("capture_history",null,ContentValues().apply {
             put("record_id",id);put("sequence",entry.sequence);put("at",entry.at);put("kind",entry.kind)
             put("amount",entry.amountCents);put("refunded",entry.refundedCents);put("raw_text",entry.rawText)
             put("refund_mode",entry.refundMode);put("refund_id",entry.refundId);put("refund_amount",entry.refundAmountCents)
+            put("frame_hash",frameHash)
         })
     }
 
     /** Identity has already been checked by the caller. Evidence cannot change financial fields. */
-    private fun appendPaymentScreenshot(db: SQLiteDatabase, original: LedgerRecord, capture: Capture, image: ByteArray?, kind: String = "payment_supplement"): Boolean {
-        if (image == null || capture.source !in setOf(Source.OCR, Source.IMAGE)) return false
+    private fun appendPaymentScreenshot(db: SQLiteDatabase, original: LedgerRecord, capture: Capture, image: ByteArray?,
+                                        kind: String = "payment_supplement", frameHash: String? = image?.let(ScreenshotStore::digest),
+                                        preserveText: Boolean = false): Boolean {
+        if (capture.source !in setOf(Source.OCR, Source.IMAGE) || frameHash == null && !preserveText) return false
+        if (frameHash != null && db.rawQuery("SELECT 1 FROM capture_history WHERE record_id=? AND frame_hash=? LIMIT 1",
+                arrayOf(original.id.toString(),frameHash)).use { it.moveToFirst() }) return false
         val history = captureHistory(original.id)
-        val fingerprint = java.security.MessageDigest.getInstance("SHA-256").digest(image).joinToString("") { "%02x".format(it) }
-        if (screenshots.fingerprint(imageOwner(original.id)) == fingerprint || history.any {
-                screenshots.fingerprint(historyOwner(original.id,it.sequence)) == fingerprint
-            }) return false
+        if(frameHash == null && history.any { it.rawText == capture.text }) return false
         if (history.isEmpty()) insertHistory(db,original.id,RecordCaptureHistory(1,original.capture.receivedAt,
             "payment",original.bill.amountCents,0,original.capture.text,screenshots.contains(imageOwner(original.id))))
         val sequence = (history.maxOfOrNull { it.sequence } ?: 1) + 1
         val owner = historyOwner(original.id,sequence)
-        screenshots.put(owner,image,System.currentTimeMillis(),"HISTORY")
+        image?.let { screenshots.put(owner,it,System.currentTimeMillis(),"HISTORY") }
         try {
             insertHistory(db,original.id,RecordCaptureHistory(sequence,capture.receivedAt,kind,
-                original.bill.amountCents,original.bill.refund?.refundedCents ?: 0,capture.text,true))
+                original.bill.amountCents,original.bill.refund?.refundedCents ?: 0,capture.text,image!=null),frameHash)
         } catch (error: Throwable) {
             screenshots.release(owner)
             throw error
@@ -767,7 +800,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                         newImageOwners.add(owner)
                     }
                 }
-                insertHistory(db,recordId,restored.entry)
+                insertHistory(db,recordId,restored.entry,image?.let(ScreenshotStore::digest))
                 if(restored.entry.sequence==1 && image!=null)db.insertWithOnConflict("capture_images",null,
                     ContentValues().apply { put("record_id",recordId) },SQLiteDatabase.CONFLICT_IGNORE)
             }
@@ -877,7 +910,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             val original=requireNotNull(get(targetId))
             val reason=refundConflict(original,pending.bill)
             require(reason==null) { reason ?: "退款状态冲突" }
-            val result=applyRefund(db,original,pending.capture,pending.bill,screenshot(pendingId))
+            val result=applyRefund(db,original,pending.capture,pending.bill,screenshot(pendingId),historyFrameHash(db,pendingId,1))
             delete(pendingId)
             db.setTransactionSuccessful()
             return result
@@ -923,7 +956,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             db.insertOrThrow("capture_images",null,ContentValues().apply { put("record_id",id) })
         }
         insertHistory(db,id,RecordCaptureHistory(1,capture.receivedAt,"refund_pending",bill.amountCents,refund.refundedCents,capture.text,image!=null,
-            refund.mode,refund.refundId,refund.refundedCents))
+            refund.mode,refund.refundId,refund.refundedCents),image?.let(ScreenshotStore::digest))
         return IngestResult.Saved(requireNotNull(get(id)))
     }
 
@@ -948,7 +981,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             }
             insertHistory(db,id,RecordCaptureHistory(1,capture.receivedAt,
                 if(refund.refundedCents==refund.originalAmountCents)"full_refund" else "partial_refund",
-                bill.amountCents,refund.refundedCents,capture.text,image!=null,"cumulative",null,refund.refundedCents))
+                bill.amountCents,refund.refundedCents,capture.text,image!=null,"cumulative",null,refund.refundedCents),image?.let(ScreenshotStore::digest))
             linkMerchantIcon(db,id,bill.merchant,merchantIcon)
             return IngestResult.Saved(requireNotNull(get(id)))
         } catch(error:Throwable) { screenshots.release(imageOwner(id));throw error }
@@ -966,7 +999,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                     ?: uniqueAutomaticPayment(pending.capture,pending.bill)
                 if(target!=null && refundConflict(target,pending.bill)==null && paymentProvider(pending.capture)==pending.bill.refund!!.provider) {
                     val original=if(isAutomaticPayment(target))completePaymentIdentity(db,target,pending.bill) else target
-                    applyRefund(db,original,pending.capture,pending.bill,screenshot(pending.id))
+                    applyRefund(db,original,pending.capture,pending.bill,screenshot(pending.id),historyFrameHash(db,pending.id,1))
                     delete(pending.id);resolved[pending.id]=original.id
                 } else if(canCreateNetRefund(pending.capture,pending.bill)) {
                     val settled=pending.copy(state=RecordState.POSTED,reason="",bill=pending.bill.copy(reason=""))
@@ -998,7 +1031,8 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         return null
     }
 
-    private fun applyRefund(db:SQLiteDatabase,original:LedgerRecord,capture:Capture,bill:ParsedBill,image:ByteArray?):IngestResult.Saved {
+    private fun applyRefund(db:SQLiteDatabase,original:LedgerRecord,capture:Capture,bill:ParsedBill,image:ByteArray?,
+                            frameHash:String?=image?.let(ScreenshotStore::digest)):IngestResult.Saved {
         val incoming=requireNotNull(bill.refund)
         val current=original.bill.refund?.refundedCents ?: 0L
         val history=if(incoming.mode=="single")captureHistory(original.id) else null
@@ -1008,7 +1042,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             // Another view of the same successful refund may add evidence, but an older
             // cumulative page must not replace the more recent financial state.
             val supplemented=(incoming.mode=="single" || incoming.refundedCents==current) &&
-                appendPaymentScreenshot(db,original,capture,image,"refund_supplement")
+                appendPaymentScreenshot(db,original,capture,image,"refund_supplement",frameHash)
             return IngestResult.Saved(original,supplemented=supplemented)
         }
         val entries=history ?: captureHistory(original.id)
@@ -1025,7 +1059,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             AccountPostings.synchronize(db,original.id)
             persistIdentities(db,original.id,identities(updated))
             insertHistory(db,original.id,RecordCaptureHistory(sequence,capture.receivedAt,if(total==incoming.originalAmountCents)"full_refund" else "partial_refund",
-                updated.bill.amountCents,total,capture.text,image!=null,incoming.mode,incoming.refundId,incoming.refundedCents))
+                updated.bill.amountCents,total,capture.text,image!=null,incoming.mode,incoming.refundId,incoming.refundedCents),frameHash)
             return IngestResult.Saved(requireNotNull(get(original.id)),updated=true)
         } catch(error:Throwable) {
             // The ledger transaction will roll back; release its uncommitted external image reference too.
@@ -1082,8 +1116,10 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     @Synchronized fun attachScreenshot(id:Long,image:ByteArray) {
         require(image.isNotEmpty()&&image.size<=5*1024*1024)
         require(get(id)!=null)
-        screenshots.put(imageOwner(id),image,System.currentTimeMillis(),"HISTORY")
-        writableDatabase.insertWithOnConflict("capture_images",null,ContentValues().apply { put("record_id",id) },SQLiteDatabase.CONFLICT_REPLACE)
+        val db = writableDatabase
+        val hash = screenshots.put(imageOwner(id),image,System.currentTimeMillis(),"HISTORY")
+        db.execSQL("UPDATE capture_history SET frame_hash=? WHERE record_id=? AND sequence=1",arrayOf(hash,id))
+        db.insertWithOnConflict("capture_images",null,ContentValues().apply { put("record_id",id) },SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     fun screenshot(id: Long): ByteArray? {
