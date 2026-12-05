@@ -230,8 +230,12 @@ class CaptureSupplementTest {
         val supplemented=store.ingest(capture("原付款详情"),bill(),screenshot=third) as IngestResult.Saved
         assertTrue(supplemented.supplemented);assertEquals(7000L,supplemented.record.bill.amountCents)
         assertEquals(3000L,supplemented.record.bill.refund!!.refundedCents)
-        val history=store.captureHistory(original.id).map { RestoredCaptureHistory(it,store.historyScreenshot(original.id,it.sequence)) }
+        val hashes=store.historyFrameHashes()
+        val history=store.captureHistory(original.id).map {
+            RestoredCaptureHistory(it,store.historyScreenshot(original.id,it.sequence),hashes[original.id to it.sequence])
+        }
         assertEquals(3,history.size)
+        assertEquals(listOf("payment","partial_refund","payment_supplement"),history.map { it.entry.kind })
         store.delete(original.id);store.merge(listOf(supplemented.record))
         val restored=store.all().single();store.restoreHistory(restored.id,history)
         assertNull(store.historyScreenshot(restored.id,3));assertEquals(7000L,store.get(restored.id)!!.bill.amountCents)

@@ -84,6 +84,30 @@ class ScreenshotStorageHostTest {
         assertTrue(imageDirectory.listFiles()!!.isEmpty())
     }
 
+    @Test fun refundedHistoryRestoreKeepsFrameHashesSoEvidenceCountStaysStable() {
+        ledger.all().forEach { ledger.delete(it.id) }
+        val paymentBytes=byteArrayOf(2,4,6)
+        val original=bill(paymentBytes)
+        val refund=original.capture.let { it.copy(text="synthetic refund",receivedAt=now+1_000) }
+        ledger.ingest(refund,original.bill.copy(amountCents=70,refund=RefundInfo("wechat",123,53)),screenshot=byteArrayOf(3,5,7))
+        val evidence=ledger.ingest(refund.copy(text="synthetic original receipt"),original.bill.copy(),
+            screenshot=byteArrayOf(8,9,1)) as IngestResult.Saved
+        assertTrue(evidence.supplemented)
+        val entries=ledger.captureHistory(original.id)
+        assertEquals(listOf("payment","partial_refund","payment_supplement"),entries.map { it.kind })
+        val hashes=ledger.historyFrameHashes()
+        val carried=entries.map { RestoredCaptureHistory(it,null,hashes[original.id to it.sequence]) }
+        assertTrue(carried.all { it.frameHash!=null })
+        ledger.delete(original.id);ledger.merge(listOf(evidence.record))
+        val restored=ledger.all().single();ledger.restoreHistory(restored.id,carried)
+        assertEquals(3,ledger.captureHistory(restored.id).size)
+        assertEquals(70L,ledger.get(restored.id)!!.bill.amountCents)
+        val replay=ledger.ingest(original.capture,original.bill,screenshot=byteArrayOf(8,9,1))
+        assertEquals(70L,ledger.all().single().bill.amountCents)
+        assertEquals(3,ledger.captureHistory(restored.id).size)
+        assertEquals(IngestResult.DuplicateSkipped,replay)
+    }
+
     @Test fun backupsRestoreDedupWithoutPixels() {
         val bytes = byteArrayOf(9,3,7)
         val payment = bill(bytes)
