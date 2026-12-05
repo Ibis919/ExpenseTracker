@@ -4,15 +4,24 @@ window.MonthlyBudget=(()=>{
  const seen=new Map();
  const maximum=99999999999;
  function update(value){cents=Number.isSafeInteger(value)&&value>0&&value<=maximum?value:0}
- function render(expense,income,scope=''){
-  latest={expense,income,scope};
+ function render(expense,income,scope='',channels=null){
+  latest={expense,income,scope,channels};
   const control=document.getElementById('monthly-budget');control.hidden=income;
   if(income){stop();return}
-  const used=Math.max(0,Number(expense)||0),ratio=cents?used/cents:0,over=used>cents;
+  const used=Math.max(0,Number(expense)||0),ratio=cents?used/cents:0,over=!!cents&&used>cents;
   control.classList.toggle('over-budget',!!cents&&over);
   control.classList.toggle('budget-unset',!cents);
   control.querySelector('.budget-label').textContent=cents?`月限额 ¥ ${money(cents)}`:'设置支出限额';
   control.querySelector('.budget-status').textContent=cents?(over?`已超 ¥ ${money(used-cents)}`:`剩余 ¥ ${money(cents-used)}`):'每月沿用';
+  // Row 2: per-channel expense for the selected month, independent of the limit.
+  const wechat=Math.max(0,Number(channels&&channels.wechat)||0),alipay=Math.max(0,Number(channels&&channels.alipay)||0);
+  control.querySelector('.budget-wechat').textContent=money(wechat);
+  control.querySelector('.budget-alipay').textContent=money(alipay);
+  // Row 3: (limit - spent) / remaining days of this month, where today still counts.
+  const daily=control.querySelector('.budget-daily');
+  if(!cents)daily.textContent='未设置限额';
+  else if(over)daily.textContent='本月已超支，日均可用 ¥ 0.00';
+  else daily.textContent=`日均可用 ¥ ${((cents-used)/remainingDays()).toFixed(2)}`;
   const meter=control.querySelector('.budget-meter');meter.hidden=!cents;
   meter.setAttribute('aria-valuemax',String(cents||1));meter.setAttribute('aria-valuenow',String(Math.min(used,cents)));
   meter.setAttribute('aria-label',cents?`月限额已用 ${(ratio*100).toFixed(0)}%，${over?'已超支':'剩余'+money(cents-used)+'元'}`:'未设置月限额');
@@ -28,7 +37,15 @@ window.MonthlyBudget=(()=>{
   animation.onfinish=()=>{seen.set(key,target);animation=null;animationKey=''};
  }
  function stop(){if(animation){animation.cancel();animation=null}animationKey=''}
- function open(){if(latest)render(latest.expense,latest.income,latest.scope)}
+ // Days left in the month of the selected scope, counting today as usable.
+ function remainingDays(){
+  const [year,month]=String(latest&&latest.scope||'').split('-').map(Number);
+  const now=new Date();
+  const last=Number.isSafeInteger(year)&&Number.isSafeInteger(month)?new Date(year,month,0).getDate():new Date(now.getFullYear(),now.getMonth()+1,0).getDate();
+  const today=now.getDate();
+  return Math.max(1,last-today+1);
+ }
+ function open(){if(latest)render(latest.expense,latest.income,latest.scope,latest.channels)}
  function edit(){
   showSheet('每月支出限额',`<form id="budget-form"><p class="sheet-copy" id="budget-help">设置一次，每月沿用。按所选月份的已入账支出计算，退款按账单实付金额计入。</p><label class="budget-field" for="budget-amount">月限额（元）<input id="budget-amount" type="text" inputmode="decimal" autocomplete="off" maxlength="13" placeholder="输入每月限额" value="${cents?String(cents/100):''}" aria-describedby="budget-help budget-error"/></label><p id="budget-error" class="budget-error" role="alert" hidden></p><div class="sheet-actions"><button type="button" id="budget-clear" ${cents?'':'hidden'}>移除限额</button><button class="primary" type="submit">保存限额</button></div></form>`);
   function save(amount){

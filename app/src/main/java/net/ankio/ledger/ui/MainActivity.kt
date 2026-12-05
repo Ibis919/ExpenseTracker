@@ -582,8 +582,8 @@ class MainActivity : Activity() {
     fun showAbout(origin:android.graphics.RectF?=null,originRadius:Float?=null) {
         if(modelPage?.isClosing==true)modelPage?.dismiss(false)
         if(modelPage!=null)return
-        val sheet=MintDialog(this,"ExpenseTracker",BuildConfig.VERSION_NAME)
-        sheet.content.addView(sheet.text("平时想把账记清楚，却总会遇到这些小麻烦：付款时忘了记，月底想补又记不清；账单散在不同应用里，手动一笔笔填也很费时间。\n\nExpenseTracker 希望把日常记账变得简单一点。能识别的收支少填几步，需要补充的账单随时记录，让每个月的钱花在哪里更清楚。\n\n无需配置，识别在本机完成，截图和账本保存在本机。",15,MintDialog.INK))
+        val sheet=MintDialog(this,"记一笔",BuildConfig.VERSION_NAME)
+        sheet.content.addView(sheet.text("平时想把账记清楚，却总会遇到这些小麻烦：付款时忘了记，月底想补又记不清；账单散在不同应用里，手动一笔笔填也很费时间。\n\n记一笔 希望把日常记账变得简单一点。能识别的收支少填几步，需要补充的账单随时记录，让每个月的钱花在哪里更清楚。\n\n无需配置，识别在本机完成，截图和账本保存在本机。",15,MintDialog.INK))
         var afterDismiss:(()->Unit)?=null
         sheet.action("隐私政策") { afterDismiss={ showPolicy("隐私政策","privacy.txt") { showAbout() } };sheet.dismiss() }
         sheet.action("使用条款") { afterDismiss={ showPolicy("使用条款","terms.txt") { showAbout() } };sheet.dismiss() }
@@ -602,12 +602,12 @@ class MainActivity : Activity() {
     }
     private fun showLicenses() {
         val sheet=MintDialog(this,"许可与第三方声明")
-        sheet.content.addView(sheet.text("ExpenseTracker 新版基于花有谱，代码采用 GPL-3.0-only。与旧版 ExpenseTracker 有关的适配保留 MIT 许可。对应源码随 GitHub Release 提供。\n\n内置识别使用 ${net.ankio.ledger.BuildConfig.LOCAL_OCR_LABEL}，另使用 AndroidX、Kotlin 等基础库；这些第三方内容保留各自许可与署名。\n\nFont Awesome：代码 MIT、字体 SIL OFL 1.1、图标 CC BY 4.0。第三方名称和图标归各自权利人。来源与授权范围见 LICENSE、NOTICE.md。",14,MintDialog.MUTED))
+        sheet.content.addView(sheet.text("记一笔 新版基于花有谱，代码采用 GPL-3.0-only。与旧版 ExpenseTracker 有关的适配保留 MIT 许可。对应源码随 GitHub Release 提供。\n\n内置识别使用 ${net.ankio.ledger.BuildConfig.LOCAL_OCR_LABEL}，另使用 AndroidX、Kotlin 等基础库；这些第三方内容保留各自许可与署名。\n\nFont Awesome：代码 MIT、字体 SIL OFL 1.1、图标 CC BY 4.0。第三方名称和图标归各自权利人。来源与授权范围见 LICENSE、NOTICE.md。",14,MintDialog.MUTED))
         var afterDismiss:(()->Unit)?=null
         sheet.action("查看项目开源协议") { afterDismiss={ showOfflineNotices(false,true) };sheet.dismiss() }
         sheet.action("查看第三方依赖声明") { afterDismiss={ showOfflineNotices(false) };sheet.dismiss() }
         sheet.action("字体与图标声明") { afterDismiss={ showOfflineNotices(true) };sheet.dismiss() }
-        sheet.action("返回关于 ExpenseTracker",true) { afterDismiss={ showAbout() };sheet.dismiss() }
+        sheet.action("返回关于 记一笔",true) { afterDismiss={ showAbout() };sheet.dismiss() }
         sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }
         sheet.showEmbedded(this,null,pageTag="licenses-page")
     }

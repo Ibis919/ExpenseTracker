@@ -17,7 +17,8 @@ DIRECTORIES = {'app', 'core', 'gradle', 'scripts', 'tools', 'third_party', '.git
 ROOT_FILES = {'README.md', 'NOTICE.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md',
               '.gitignore', '.gitattributes', 'build.gradle.kts', 'settings.gradle.kts',
               'gradle.properties', 'gradlew', 'gradlew.bat', 'update.json'}
-PUBLIC_DOCS = {'docs/personal-migration.md', 'docs/releases/v0.14.1.md', 'docs/releases/v0.14.2.md'}
+PUBLIC_DOCS = {'docs/personal-migration.md', 'docs/releases/v0.14.1.md', 'docs/releases/v0.14.2.md',
+               'docs/upgrade-without-data-loss.md'}
 PRIVATE_PARTS = {'build', 'node_modules', '__pycache__', '.gradle', '.kotlin', '.tools', '.git', 'keystore'}
 PRIVATE_SUFFIXES = {'.log', '.pyc', '.apk', '.aab', '.jks', '.keystore', '.db', '.sqlite',
                     '.sqlite3', '.hprof', '.pem', '.p12', '.pfx'}

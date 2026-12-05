@@ -8,6 +8,13 @@ import java.util.Calendar
 /** Small read models: no OCR bodies or image blobs cross the bridge in a list request. */
 class LedgerReadView(private val store:LedgerStore) {
     data class Window(val start:Long,val end:Long,val previous:Long)
+    private companion object {
+        /** One channel rule for lists and totals, so both surfaces cannot drift apart. */
+        const val paymentProviderSql = """CASE WHEN lower(r.origin) LIKE '%com.tencent.mm%' OR r.origin IN ('微信','微信支付') THEN 'wechat'
+                WHEN lower(r.origin) LIKE '%com.eg.android.alipaygphone%' OR r.origin='支付宝' THEN 'alipay'
+                WHEN r.source IN ('IMAGE','OCR') AND instr(r.raw_text,'微信')>0 AND instr(r.raw_text,'支付宝')=0 THEN 'wechat'
+                WHEN r.source IN ('IMAGE','OCR') AND instr(r.raw_text,'支付宝')>0 AND instr(r.raw_text,'微信')=0 THEN 'alipay' END"""
+    }
     fun window(month:String):Window {
         require(Regex("(?:20[0-9]{2}|2100)-(?:0[1-9]|1[0-2])").matches(month))
         val c=Calendar.getInstance().apply { clear();set(month.take(4).toInt(),month.takeLast(2).toInt()-1,1) }
@@ -43,10 +50,7 @@ class LedgerReadView(private val store:LedgerStore) {
         store.readableDatabase.rawQuery("""SELECT r.id,r.uid,r.merchant,r.category,r.note,r.amount,r.direction,r.occurred_at,r.state,r.source,
             r.reason,r.duplicate_id,r.refund_provider,r.refund_original,r.refund_amount,r.refund_mode,r.refund_id,
             i.merchant_key,length(a.image), (SELECT MAX(sequence) FROM capture_history h WHERE h.record_id=r.id),r.transaction_id,
-            CASE WHEN lower(r.origin) LIKE '%com.tencent.mm%' OR r.origin IN ('微信','微信支付') THEN 'wechat'
-                WHEN lower(r.origin) LIKE '%com.eg.android.alipaygphone%' OR r.origin='支付宝' THEN 'alipay'
-                WHEN r.source IN ('IMAGE','OCR') AND instr(r.raw_text,'微信')>0 AND instr(r.raw_text,'支付宝')=0 THEN 'wechat'
-                WHEN r.source IN ('IMAGE','OCR') AND instr(r.raw_text,'支付宝')>0 AND instr(r.raw_text,'微信')=0 THEN 'alipay' END,r.tags,r.requires_reimbursement,${ReimbursementStore.repaymentAmountSql()}
+            $paymentProviderSql,r.tags,r.requires_reimbursement,${ReimbursementStore.repaymentAmountSql()}
             FROM records r LEFT JOIN merchant_icons i ON i.record_id=r.id LEFT JOIN merchant_icon_assets a ON a.merchant_key=i.merchant_key
             WHERE $where ORDER BY r.occurred_at DESC,r.id DESC LIMIT ${limit+1} OFFSET $offset""",args.toTypedArray()).use { c ->
             while(c.moveToNext())rows.put(JSONObject().apply {
@@ -77,9 +81,16 @@ class LedgerReadView(private val store:LedgerStore) {
         val statisticalScope=" AND (r.direction!='INCOME' OR $amount>0)"
         fun totals(start:Long,end:Long):JSONObject {
             val total=JSONObject().put("expense",0).put("income",0).put("expenseCount",0).put("incomeCount",0)
+                .put("wechatExpense",0).put("alipayExpense",0)
             store.readableDatabase.rawQuery("SELECT direction,COALESCE(SUM($amount),0),COUNT(*) FROM records r WHERE state='POSTED' AND occurred_at>=? AND occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$scope$statisticalScope GROUP BY direction",arrayOf(start.toString(),end.toString())).use { c ->
                 while(c.moveToNext()){val key=if(c.getString(0)=="INCOME")"income" else "expense";total.put(key,c.getLong(1));total.put(key+"Count",c.getInt(2))}
-            };return total
+            }
+            // Expense split by payment channel for the same month scope as `expense`. Internal
+            // transfers live in account_transfers, so they never reach these rows.
+            store.readableDatabase.rawQuery("SELECT $paymentProviderSql,COALESCE(SUM($amount),0) FROM records r WHERE state='POSTED' AND (r.direction IS NULL OR r.direction!='INCOME') AND occurred_at>=? AND occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$scope GROUP BY 1",arrayOf(start.toString(),end.toString())).use { c ->
+                while(c.moveToNext()){when(if(c.isNull(0))"" else c.getString(0)){"wechat"->total.put("wechatExpense",c.getLong(1));"alipay"->total.put("alipayExpense",c.getLong(1))}}
+            }
+            return total
         }
         result.put("totals",totals(w.start,w.end));result.put("previous",totals(w.previous,w.start))
         val categories=JSONArray();store.readableDatabase.rawQuery("SELECT direction,category,SUM($amount),COUNT(*) FROM records r WHERE state='POSTED' AND occurred_at>=? AND occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$scope$statisticalScope GROUP BY direction,category ORDER BY SUM($amount) DESC",arrayOf(w.start.toString(),w.end.toString())).use { c ->

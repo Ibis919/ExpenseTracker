@@ -86,7 +86,11 @@ class CaptureProcessor(private val app: LedgerApp, private val client: OcrClient
                         }
                         app.tasks.update(id,"DUPLICATE",recordedMessage(original?.bill?.amountCents ?: recognized.bill?.amountCents),original?.id)
                     }
-                    IngestResult.Ignored -> app.tasks.update(id,"NO_BILL","未识别到单笔账单，可换到账单详情页重试")
+                    // A shake on a page with no bill is not an event worth keeping: an
+                    // automatic probe has already explained itself through the banner.
+                    // Only a draft with completed text still needs the user in review.
+                    IngestResult.Ignored -> if(AttemptOutcome.discardEmptyAttempt(app.tasks.automatic(id),recognized.rawText))
+                        app.tasks.delete(id) else app.tasks.update(id,"NO_BILL","未识别到单笔账单，可换到账单详情页重试")
                     is IngestResult.Skipped -> app.tasks.update(id,"SKIPPED",result.message)
                 }
                 app.tasks.diagnose(id,"stage","finished")

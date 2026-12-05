@@ -108,6 +108,26 @@ class ScreenshotStorageHostTest {
         assertEquals(IngestResult.DuplicateSkipped,replay)
     }
 
+    @Test fun monthlyTotalsSplitExpenseByPaymentChannel() {
+        ledger.all().forEach { ledger.delete(it.id) }
+        val month=java.text.SimpleDateFormat("yyyy-MM",java.util.Locale.US).format(java.util.Date(now))
+        fun spend(origin:String,text:String,cents:Long,at:Long) {
+            ledger.ingest(Capture(Source.OCR,origin,text,at),
+                ParsedBill(cents,Direction.EXPENSE,"测试商户","购物",at,"t-${UUID.randomUUID()}",true,"",true),
+                screenshot=byteArrayOf((cents%250).toByte()))
+        }
+        spend("wechat:com.tencent.mm","synthetic wechat",1_200,now)
+        spend("wechat:com.tencent.mm","synthetic wechat",300,now)
+        spend("alipay:com.eg.android.AlipayGphone","synthetic alipay",900,now)
+        val total=LedgerReadView(ledger).summary(month).getJSONObject("totals")
+        assertEquals(2_400L,total.getLong("expense"))
+        assertEquals(1_500L,total.getLong("wechatExpense"))
+        assertEquals(900L,total.getLong("alipayExpense"))
+        // Leave the shared fixture empty; sibling tests assume a single bill.
+        ledger.all().forEach { ledger.delete(it.id) }
+        assertEquals(0,ledger.all().size)
+    }
+
     @Test fun backupsRestoreDedupWithoutPixels() {
         val bytes = byteArrayOf(9,3,7)
         val payment = bill(bytes)

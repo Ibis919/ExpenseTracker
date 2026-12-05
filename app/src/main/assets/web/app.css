@@ -251,3 +251,12 @@ input[inputmode="decimal"]:focus,.entry-number input:focus{outline:none;box-shad
 #sheet:not(.bill-receipt-screen)::backdrop{background:rgba(27,43,38,.25);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}
 #sheet:not(.bill-receipt-screen) .report-footer{background:rgba(246,249,246,.8)}
 @media(prefers-reduced-transparency:reduce){#sheet:not(.bill-receipt-screen):not(.capture-viewer){background:#f9fcfb;backdrop-filter:none;-webkit-backdrop-filter:none}}
+.month-nav{display:flex;align-items:center;gap:2px;flex:1 1 auto;min-width:0}
+.month-arrow{display:inline-flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;min-width:40px;min-height:40px;padding:0;border-radius:50%;font-size:13px;color:#249a7a}
+.month-arrow i{font-size:13px;line-height:1}
+.month-arrow:disabled{color:#c2c9d5;opacity:.45}
+.month-nav>.month{flex:0 1 auto;min-width:0;gap:6px}
+.month-nav>.month h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.no-flex-gap .month-nav>.month{margin-left:2px;margin-right:2px}
+@media(max-width:360px){.home-month{gap:6px}.month-nav{gap:0}.month-nav>.month{font-size:11px;gap:4px}.month-nav>.month h1{font-size:11px}.month-arrow{font-size:12px}}
+.large-text .month-nav>.month{font-size:12px}.large-text .month-nav>.month h1{font-size:12px}
