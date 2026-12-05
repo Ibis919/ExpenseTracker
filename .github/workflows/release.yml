@@ -1,0 +1,38 @@
+name: Personal release source
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Match version tag to the Android package
+        if: github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python - <<'PY'
+          import os, re
+          from pathlib import Path
+          text = Path('app/build.gradle.kts').read_text()
+          version = re.search(r'^\s*versionName = "([0-9]+\.[0-9]+\.[0-9]+)"', text, re.M).group(1)
+          if os.environ['RELEASE_TAG'] != 'v' + version:
+              raise SystemExit('Tag does not match versionName')
+          PY
+      - name: Verify public source, notices and policy files
+        run: |
+          python -m unittest discover -s scripts/tests
+          python scripts/check-public-source.py
