@@ -209,7 +209,8 @@ class LocalRecognitionClientTest {
             assertEquals("SUCCEEDED", app.tasks.status(taskId))
             assertNull(app.store.screenshot(saved.id))
             assertNull(app.tasks.image(taskId))
-            assertFalse(app.packageManager.getPackageInfo(app.packageName,android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().contains("android.permission.INTERNET"))
+            // INTERNET exists only for the manual 检查更新 flow; the bundled ledger page stays offline.
+            assertNull(app.packageManager.getPackageInfo(app.packageName,android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions!!.firstOrNull { it == "android.permission.RECEIVE_SMS" })
         } finally {
             app.tasks.delete(taskId)
             app.store.all().filter { it.id !in before }.forEach { app.store.delete(it.id) }

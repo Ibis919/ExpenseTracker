@@ -587,10 +587,83 @@ class MainActivity : Activity() {
         var afterDismiss:(()->Unit)?=null
         sheet.action("隐私政策") { afterDismiss={ showPolicy("隐私政策","privacy.txt") { showAbout() } };sheet.dismiss() }
         sheet.action("使用条款") { afterDismiss={ showPolicy("使用条款","terms.txt") { showAbout() } };sheet.dismiss() }
+        sheet.action("检查更新") { afterDismiss={ checkForUpdates() };sheet.dismiss() }
         sheet.action("许可与第三方声明") { afterDismiss={ showLicenses() };sheet.dismiss() }
         sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }
         sheet.showEmbedded(this,origin,originRadius,"about-page")
     }
+    /**
+     * The only place this app touches the network. Nothing is requested until the
+     * user presses 检查更新; closing this page cancels the request or transfer, and
+     * any failure leaves no partial file behind.
+     */
+    private fun checkForUpdates() {
+        val updater = net.ankio.ledger.updater.AppUpdater(this)
+        val sheet = MintDialog(this,"检查更新","当前版本 ${BuildConfig.VERSION_NAME}")
+        val status = sheet.text("正在检查新版本…",14,MintDialog.MUTED)
+        sheet.content.addView(status)
+        var release: net.ankio.ledger.updater.AppUpdater.Release? = null
+        var task: Job? = null
+        var downloading = false
+        val install = sheet.button("下载并安装",true).apply { visibility=View.GONE; isEnabled=false }
+        sheet.content.addView(install,android.widget.LinearLayout.LayoutParams(-1,-2).apply { topMargin=sheet.dp(26) })
+        sheet.action("关闭",true) { sheet.dismiss() }
+        fun offerInstall(file:java.io.File) {
+            if(updater.canInstall()) {
+                runCatching { updater.install(file) }
+                    .onFailure { Toast.makeText(this@MainActivity,"无法打开安装器，请到「账单与备份」保存安装包后手动安装",Toast.LENGTH_LONG).show() }
+            } else {
+                install.isEnabled=true; install.text="已下载 ${file.length()/1024/1024} MB · 点此安装"
+                Toast.makeText(this@MainActivity,"请允许 记一笔 安装未知应用，返回后点「点此安装」",Toast.LENGTH_LONG).show()
+                runCatching { startActivity(updater.installPermissionIntent()) }
+                    .onFailure { message("请在系统设置中允许安装未知应用") }
+            }
+        }
+        install.setOnClickListener {
+            if(downloading)return@setOnClickListener
+            val found = release
+            if(found==null) { updater.downloadedApk()?.let(::offerInstall); return@setOnClickListener }
+            downloading=true; install.isEnabled=false; install.text="正在下载…"
+            task=uiScope.launch {
+                try {
+                    val file=updater.download(found) { percent ->
+                        runOnUiThread { if(!isFinishing&&!isDestroyed)install.text="正在下载 $percent%" }
+                    }
+                    install.text="下载完成"; offerInstall(file)
+                } catch(cancelled:CancellationException) { throw cancelled }
+                catch(error:Exception) {
+                    // download() already deleted its temporary file.
+                    install.text="下载失败，点此重试"; install.isEnabled=true
+                    message(error.message?.takeIf { it.isNotBlank() } ?: "下载失败，可稍后重试")
+                } finally { downloading=false }
+            }
+        }
+        task=uiScope.launch {
+            val result=updater.check()
+            if(isFinishing||isDestroyed)return@launch
+            when(result) {
+                is net.ankio.ledger.updater.AppUpdater.Result.Newer -> {
+                    release=result.release
+                    status.text="发现新版本 ${result.release.versionName}\n\n${result.release.notes.ifBlank { "本次发布没有附加说明。" }}"
+                    install.text="下载并安装 ${result.release.versionName}"
+                    install.visibility=View.VISIBLE; install.isEnabled=true
+                }
+                is net.ankio.ledger.updater.AppUpdater.Result.Latest ->
+                    status.text="已是最新版本 ${result.versionName}"
+                is net.ankio.ledger.updater.AppUpdater.Result.Failed -> {
+                    status.text="${result.message}\n\n也可以到发布页手动下载。"
+                    sheet.action("打开发布页") {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(net.ankio.ledger.updater.AppUpdater.RELEASES_PAGE))) }
+                            .onFailure { message("无法打开浏览器，可访问 ${net.ankio.ledger.updater.AppUpdater.RELEASES_PAGE}") }
+                    }
+                }
+            }
+        }
+        // Leaving the page abandons the check or transfer instead of letting it linger.
+        sheet.onPageDismiss { task?.cancel(); updater.clearPartialDownloads() }
+        sheet.showEmbedded(this,null,pageTag="update-page")
+    }
+
     private fun showPolicy(title:String,filename:String,returnTo:()->Unit) {
         val sheet=MintDialog(this,title)
         val body=assets.open("policies/$filename").bufferedReader(Charsets.UTF_8).use { it.readText() }

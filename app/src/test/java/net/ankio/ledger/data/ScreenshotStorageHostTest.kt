@@ -19,9 +19,20 @@ import java.util.UUID
 class ScreenshotStorageHostTest {
     private val context=RuntimeEnvironment.getApplication()
     private val namespace="test-images-${UUID.randomUUID()}"
-    private val images=ScreenshotStore(context,namespace)
     private val ledgerName="$namespace-ledger.db"
     private val taskName="$namespace-task.db"
+
+    init {
+        // Robolectric's sandbox can lack the databases folder; SQLite refuses to create it itself.
+        // This must run before any helper opens a database.
+        listOf(ledgerName,taskName,"$namespace.db").forEach { name ->
+            context.getDatabasePath(name).parentFile?.let { dir ->
+                if (!dir.isDirectory) dir.mkdirs()
+            }
+        }
+    }
+
+    private val images=ScreenshotStore(context,namespace)
     private var ledger=LedgerStore(context,ledgerName,images)
     private var tasks=RecognitionTasks(context,taskName,images)
     private val now=System.currentTimeMillis()
@@ -76,6 +87,11 @@ class ScreenshotStorageHostTest {
         val imageDirectory = File(context.filesDir,namespace)
         assertTrue(imageDirectory.listFiles()!!.isEmpty())
         ledger.close()
+        // Robolectric wipes the sandbox data dir after some cases; SQLite will not recreate it.
+        val databaseDir = context.getDatabasePath(ledgerName).parentFile
+        if (databaseDir != null && !databaseDir.isDirectory) {
+            assertTrue("cannot prepare test database dir", databaseDir.mkdirs() || databaseDir.isDirectory)
+        }
         ledger=LedgerStore(context,ledgerName,images)
         assertEquals(IngestResult.DuplicateSkipped,ledger.ingest(payment.capture,payment.bill,screenshot=byteArrayOf(4,2,6)))
         assertEquals(1,ledger.captureHistory(payment.id).size)

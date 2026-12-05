@@ -26,8 +26,10 @@ class BundledRecognitionUiTest {
             web.run("window.LedgerSetup.close(false)")
         }
     }
-    @Test fun settingsAndHelpHaveNoEngineConfigurationAndAppHasNoNetworkPermission() {
-        assertFalse(app.packageManager.getPackageInfo(app.packageName,PackageManager.GET_PERMISSIONS)
+    @Test fun settingsAndHelpHaveNoEngineConfigurationAndOnlyTheUpdaterMayUseTheNetwork() {
+        // INTERNET backs the user-initiated 检查更新 flow and nothing else; the packaged
+        // ledger page still loads with blockNetworkLoads, so no feature checks on its own.
+        assertTrue(app.packageManager.getPackageInfo(app.packageName,PackageManager.GET_PERMISSIONS)
             .requestedPermissions.orEmpty().contains("android.permission.INTERNET"))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
