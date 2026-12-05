@@ -430,17 +430,18 @@ class MainActivity : Activity() {
                 catch(_:Exception) { message("导出失败，请检查文件位置或可用空间") }
                 finally { dispatch("fileOperation", "null") }
             }
-            RESTORE_REQUEST -> MintDialog.confirm(this,"恢复本地备份？","将合并备份中的账单、账户、分类及识别截图。已有账单不会覆盖；采集保持暂停，系统授权需要重新确认。旧版备份可能没有截图。","恢复") { uiScope.launch {
+            RESTORE_REQUEST -> MintDialog.confirm(this,"恢复本地备份？","合并备份中的账单、账户、分类及随附材料，保留已有账单。恢复成功后会暂停自动识别和摇一摇，之后可手动开启。","恢复") { uiScope.launch {
                     dispatch("fileOperation",JSONObject.quote("正在校验并恢复备份"))
                     try {
                         val count=withContext(Dispatchers.IO) {
                             val imported=(contentResolver.openInputStream(uri) ?: error("无法读取")).use { input ->
                                 LedgerArchive.read(input,cacheDir).use { prepared -> LedgerArchive.restore(ledger.store,prepared) }
                             }
-                            // Restoring data must never silently start collection or restore cloud consent.
-                            ChannelSettings.Channel.entries.forEach { ledger.channels.set(it,false) }
+                            ledger.channels.pauseForMissingPermission()
                             imported
-                        }; CaptureRuntime.stopSafely(); ledger.changed(); message("已恢复 $count 笔账单，采集保持暂停，可按需开启")
+                        }
+                        ScreenCaptureService.current?.cancelRecognition()
+                        CaptureRuntime.stopSafely(); ledger.changed(); message("已恢复 $count 笔账单，采集保持暂停，可按需开启")
                     } catch(cancelled:CancellationException) { throw cancelled }
                     catch(_:Exception) { message("恢复失败，备份无效或已损坏，现有账单未修改") }
                     finally { dispatch("fileOperation","null") }
@@ -535,7 +536,7 @@ class MainActivity : Activity() {
     fun configureWechatAuto() {
         val enabled=ledger.channels.wechatAutoConsented()
         val sheet=MintDialog(this,"微信支付自动识别",if(enabled)"已开启 · 与摇一摇共用无障碍授权" else "微信没发通知，也能识别前台支付结果")
-        sheet.content.addView(sheet.text("开启后，在微信付款或转账成功页、已完成交易详情页停留片刻，应用会检查交易页面；可读取文字时先核对状态和单笔金额，微信转账结果页没有提供文字时改用截图识别。匹配后弹出识别进度，全部在本机识别，截图不上传。有效结果直接记账，可再编辑或删除。\n\n不读取聊天内容，不点击、不支付；输入密码、待支付或交易失败的页面不采集。截图和账本保存在本机。\n\n此功能需要同时开启摇一摇及无障碍。后台代扣如果既没有通知、也没有显示支付结果页面，仍无法实时感知；可之后打开单笔详情识别。暂未适配的结果页请摇一摇补录。",14,MintDialog.MUTED))
+        sheet.content.addView(sheet.text("开启后，在微信付款或转账成功页、已完成交易详情页停留片刻，应用会检查交易页面；只有确认是受支持的交易页面后才尝试识别。受保护或无法核对的页面会跳过。匹配后弹出识别进度，全部在本机识别，截图不上传。有效结果直接记账，可再编辑或删除。\n\n不读取聊天内容，不点击、不支付；输入密码、待支付或交易失败的页面不采集。账本保存在本机，识别图默认用完即删。\n\n此功能需要同时开启摇一摇及无障碍。后台代扣如果既没有通知、也没有显示支付结果页面，仍无法实时感知；可之后打开单笔详情识别。暂未适配的结果页请摇一摇补录。",14,MintDialog.MUTED))
         sheet.action(if(enabled)"关闭微信自动识别" else "同意并开启微信自动识别",true) {
             ledger.channels.setWechatAuto(!enabled)
             ScreenCaptureService.current?.cancelRecognition()
@@ -549,18 +550,10 @@ class MainActivity : Activity() {
     fun privacy(origin:android.graphics.RectF?=null,originRadius:Float?=null) {
         if(modelPage?.isClosing==true)modelPage?.dismiss(false)
         if(modelPage!=null)return
-        val sheet=MintDialog(this,"数据与隐私","截图与账本保存在本机")
-        sheet.content.addView(sheet.text("识别在本机完成，截图不上传。\n\n只检查已授权的交易页面，不读取短信或其他应用通知，不代你操作付款。\n\n自动识别与摇一摇可分别暂停。\n\n卸载或清除数据会删除账本，请先导出备份。",14,MintDialog.INK).apply { setPadding(0,0,0,sheet.dp(14)) })
-        val privacyDetails=sheet.text("账单、账户、分类、备注及新增、修改、删除操作均在本机完成和保存。应用不自动同步完整账本。卸载或清除应用数据会删除本机账本，请主动导出备份。\n\n自动记账、摇一摇和截图导入均在本机识别，无需配置，截图不上传。主动摇动手机或选择图片时取图识别；另外同意并开启支付自动识别后，只会检查你主动选择的应用中的前台付款成功页，先从可读取的节点确认付款成功和单笔金额，再核对当前页面后截图识别。出现输入框、密码或验证提示，或无法确认页面时直接跳过，不用截图来猜测是否成功。摇一摇也不能绕过这层检查。仅自动记录支出，不等待对方确认收款；收入请手动记账、导入截图或主动摇一摇记录。识别成功后直接记账，可在详情中编辑或删除。不会代你点击、收款或支付。识别开始即保存本地任务；识别中、成功、失败均可查看。识别截图会压缩后保存在应用私有目录，用于详情核对。账单与任务共享同一张图片。已关联账单的付款及退款截图随识别历史保留，按第 1 次、第 2 次顺序核对。未关联的成功任务截图默认保留30天，失败截图7天，并按${ScreenshotStore.MAX_BYTES / (1024 * 1024)}MiB容量预算清理；仍被账单历史或待识别任务引用的图片继续保留。清理截图不删除账单、识别历史和商户图标，缺失图片会明确提示。删除最后一个引用后释放图片。完整 ZIP 备份包含账单、识别历史、截图、商户图标、账户及分类，相同图片只保存一次；支持恢复旧版 JSON。账单 CSV 可导出全部月份的已入账收支，通用格式保留商户与订单号，也提供钱迹官方模板格式。失败识别任务不作为账单导出，也不进入完整备份。\n\n此版本不再读取短信和其他应用通知。没有显示前台结果页的后台代扣可能漏记，可打开交易详情后摇一摇补录。暂停自动识别与关闭摇一摇分别生效；撤销无障碍授权会同时停止两种截图功能。",14,MintDialog.MUTED).apply { visibility=View.GONE }
-        sheet.content.addView(sheet.button("查看完整说明").apply {
-            setOnClickListener {
-                val expanded=privacyDetails.visibility!=View.VISIBLE
-                privacyDetails.visibility=if(expanded)View.VISIBLE else View.GONE
-                text=if(expanded)"收起完整说明" else "查看完整说明"
-            }
-        })
-        sheet.content.addView(privacyDetails)
+        val sheet=MintDialog(this,"数据与隐私","离线账本与权限说明")
         var afterDismiss:(()->Unit)?=null
+        sheet.content.addView(sheet.text("识别和账本留在本机。默认用完即删，或选择保留截图至次日。清理只影响应用内的识别副本。\n\n自动识别与摇一摇可分别关闭。卸载或清除数据前，请在「账单与备份」保存完整 ZIP。",14,MintDialog.INK))
+        sheet.action("查看隐私政策") { afterDismiss={ showPolicy("隐私政策","privacy.txt") { privacy() } };sheet.dismiss() }
         sheet.fixedActions(
             sheet.button("管理截图授权").apply { setOnClickListener { afterDismiss={ changeChannel("ocr",false) };sheet.dismiss() } },
             sheet.button("调试与诊断").apply { setOnClickListener { afterDismiss={ showDiagnostics() };sheet.dismiss() } }
@@ -589,17 +582,27 @@ class MainActivity : Activity() {
     fun showAbout(origin:android.graphics.RectF?=null,originRadius:Float?=null) {
         if(modelPage?.isClosing==true)modelPage?.dismiss(false)
         if(modelPage!=null)return
-        val sheet=MintDialog(this,"花有谱","少点手动，收支有谱 · ${BuildConfig.VERSION_NAME}")
-        sheet.label("为什么做这个 App")
+        val sheet=MintDialog(this,"花有谱 · 个人账本",BuildConfig.VERSION_NAME)
         sheet.content.addView(sheet.text("平时想把账记清楚，却总会遇到这些小麻烦：付款时忘了记，月底想补又记不清；账单散在不同应用里，手动一笔笔填也很费时间。\n\n所以做了花有谱，希望把日常记账变得简单一点。能识别的收支少填几步，需要补充的账单随时记录，让每个月的钱花在哪里更清楚。\n\n无需配置，识别在本机完成，截图和账本保存在本机。",15,MintDialog.INK))
         var afterDismiss:(()->Unit)?=null
+        sheet.action("隐私政策") { afterDismiss={ showPolicy("隐私政策","privacy.txt") { showAbout() } };sheet.dismiss() }
+        sheet.action("使用条款") { afterDismiss={ showPolicy("使用条款","terms.txt") { showAbout() } };sheet.dismiss() }
         sheet.action("许可与第三方声明") { afterDismiss={ showLicenses() };sheet.dismiss() }
         sheet.onPageDismiss { if(!isFinishing&&!isDestroyed)afterDismiss?.invoke() }
         sheet.showEmbedded(this,origin,originRadius,"about-page")
     }
+    private fun showPolicy(title:String,filename:String,returnTo:()->Unit) {
+        val sheet=MintDialog(this,title)
+        val body=assets.open("policies/$filename").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        sheet.content.addView(sheet.text(body))
+        var returning=false
+        sheet.action("返回",true) { returning=true;sheet.dismiss() }
+        sheet.onPageDismiss { if(returning&&!isFinishing&&!isDestroyed)returnTo() }
+        sheet.showEmbedded(this,null,pageTag="policy-page")
+    }
     private fun showLicenses() {
         val sheet=MintDialog(this,"许可与第三方声明")
-        sheet.content.addView(sheet.text("花有谱项目代码以 GPL-3.0 开源，允许使用、修改与再分发。分发衍生程序时，须遵守 GPL 的对应源码与许可要求。\n\n内置识别使用 ${net.ankio.ledger.BuildConfig.LOCAL_OCR_LABEL}，另使用 AndroidX、Kotlin 等基础库；这些第三方内容保留各自许可与署名。\n\nFont Awesome：代码 MIT、字体 SIL OFL 1.1、图标 CC BY 4.0。银行标识权利属于各银行。来源与授权范围见 LICENSE、NOTICE.md。",14,MintDialog.MUTED))
+        sheet.content.addView(sheet.text("个人版源自花有谱，代码采用 GPL-3.0-only。与旧 ExpenseTracker 有关的适配保留 MIT 许可。对应源码随 GitHub Release 提供。\n\n内置识别使用 ${net.ankio.ledger.BuildConfig.LOCAL_OCR_LABEL}，另使用 AndroidX、Kotlin 等基础库；这些第三方内容保留各自许可与署名。\n\nFont Awesome：代码 MIT、字体 SIL OFL 1.1、图标 CC BY 4.0。第三方名称和图标归各自权利人。来源与授权范围见 LICENSE、NOTICE.md。",14,MintDialog.MUTED))
         var afterDismiss:(()->Unit)?=null
         sheet.action("查看项目开源协议") { afterDismiss={ showOfflineNotices(false,true) };sheet.dismiss() }
         sheet.action("查看第三方依赖声明") { afterDismiss={ showOfflineNotices(false) };sheet.dismiss() }

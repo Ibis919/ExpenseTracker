@@ -20,7 +20,7 @@ class LegacyLedgerImportTest {
     private val importer=LegacyLedgerImport
     private fun row(id:Int,type:String="expense",to:String="",deleted:Int=0)=
         """{"id":$id,"amountCents":125,"epochDay":20000,"createdAt":1000,"category":"餐饮","note":"合成","excluded":false,"deletedAt":$deleted,"recurringId":0,"paymentMethod":"微信","type":"$type","transferTo":"$to","relatedRecordId":0}"""
-    private val source="""{"version":1,"schemaVersion":9,"createdAt":3000,"budgetCents":60000,"records":[${row(1)},${row(2)},${row(3,"transfer","支付宝")},${row(4,deleted=1)},${row(5,"income")}],"balances":[{"method":"微信","baseCents":1000}],"categories":[{"name":"餐饮","emoji":"餐","sortOrder":1}],"recurring":[],"templates":[{"id":1,"amountCents":125,"category":"餐饮","note":"合成","paymentMethod":"","sortOrder":0}]}"""
+    private val source="""{"version":1,"schemaVersion":9,"createdAt":3000,"budgetCents":60000,"records":[${row(1)},${row(2)},${row(3,"transfer","支付宝")},${row(4,deleted=1)},${row(5,"income")}],"balances":[{"method":"微信","baseCents":1000},{"method":"支付宝","baseCents":0}],"categories":[{"name":"餐饮","emoji":"餐","sortOrder":1}],"recurring":[],"templates":[{"id":1,"amountCents":125,"category":"餐饮","note":"合成","paymentMethod":"","sortOrder":0}]}"""
     @Test fun nativeBalancesTransfersAndReadOnlyFieldsSurviveBackup() {
         val target=store();val doc=importer.read(source.byteInputStream());val preview=importer.preview(target,doc)
         assertTrue(preview.summary,preview.canImport);assertEquals(4,preview.count);assertEquals(4,importer.apply(target,doc))

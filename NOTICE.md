@@ -4,7 +4,7 @@
 
 历史 GPL 授权保持有效。0.5.62 起曾使用的限制性声明属于历史状态，不限制当前 GPL 授权。项目曾使用「知余记账」「慧铭记账」名称，并曾预览「账小伴」品牌，自 2026-11-04 起正式更名为「花有谱」；改名不改变既有许可、作者署名和用户数据格式。
 
-## 个人定制版 0.14.0
+## 花有谱个人版
 
 本版从 [AldenHe/huayoupu-ledger v0.5.114-v6](https://github.com/AldenHe/huayoupu-ledger/tree/ea07c243198887b5c1131d29268c8ed0f7c0c13e) 派生，非花有谱官方发行。2026-12-05 的定制修改包括旧账导入与只读档案、识别截图保留策略、离线导出 APK、独立包名及精简账户新建入口。保留上游 GPL-3.0-only 与第三方声明。与 [ExpenseTracker v0.13.0](https://github.com/Ibis919/ExpenseTracker/tree/v0.13.0) 相关的适配保留[原 MIT 声明](app/src/main/assets/licenses/expensetracker-MIT.txt)。
 
@@ -43,7 +43,7 @@ Gradle Wrapper 使用 Apache-2.0；Release 网页构建工具 javascript-obfusca
 - 小票交互参考 UI Buttons 的按键层次（MIT）并改编 Arslan Agayev 的 [Payment Receipt](https://github.com/arslanagayev/payment-receipt-animation) 分段走纸（MIT，1c893a2）。完整原始许可随包保留于 `app/src/main/assets/web/receipt-interaction-LICENSE.txt`。ReceiptLine 仅作票据排版研究，未引入代码或运行依赖。
 
 - Font Awesome 来自 [FortAwesome/Font-Awesome 6.5.2](https://github.com/FortAwesome/Font-Awesome/tree/6.5.2)，完整许可在 `app/src/main/assets/web/vendor/LICENSE.txt`，不删除署名。
-- 五家银行标识来自官网，仅用于识别账户类型，权利属于各银行，不表示服务关系或背书。来源见下方“银行图标来源”。GPL 不授予银行商标权，也不替代标识使用所需授权。
+- 上游曾使用五家银行的标识。来源见下方“银行图标来源”；个人版不打包银行标识。
 - 微信、支付宝账户图标来自各自官网发布的原始图像，仅用于识别账户类别，未重绘。来源和机械适配见下方“支付品牌图标来源”；商标权属于相应权利人，GPL 不包含商标授权。
 - 花有谱启动图标采用 2026-11-04 通过 toImage 配置的备用服务、gpt-image-2.5 模型生成的“账页开花”素材；项目完成透明前景、Android 自适应与单色资源适配。原图、最终提示词和适配说明见 `.github/branding/`。历史“慧铭”启动图标曾使用 qwen-image-3.0 生成素材，现已替换。源码许可不提供第三方品牌背书或商标许可。
 - 视觉参考为用户提供的 HTML ZIP，来源与摘要见下方“视觉参考来源”。原型原件没有独立开源许可，公共源码导出排除其原始 HTML、CSS 和归档；来源记录保留，不将第三方参考改标为 GPL。

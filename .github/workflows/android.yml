@@ -21,13 +21,13 @@ jobs:
       - name: Check public sources and pinned notices
         run: |
           python -m unittest discover -s scripts/tests
-          python scripts/check-public-source.py --output output/Huayoupu-Ledger-source.zip
+          python scripts/check-public-source.py --output output/Huayoupu-Personal-source.zip
       - uses: actions/upload-artifact@v4
         with:
           name: checked-source
           path: |
-            output/Huayoupu-Ledger-source.zip
-            output/Huayoupu-Ledger-source.sha256
+            output/Huayoupu-Personal-source.zip
+            output/Huayoupu-Personal-source.sha256
 
   browser:
     runs-on: ubuntu-24.04
@@ -86,8 +86,8 @@ jobs:
         run: |
           bash ./gradlew -PledgerAbi=x86_64 :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --stacktrace
           mkdir -p ci-artifacts
-          cp app/build/outputs/apk/debug/*.apk ci-artifacts/Huayoupu-Ledger-debug-x86_64.apk
-          cp app/build/outputs/apk/androidTest/debug/*.apk ci-artifacts/Huayoupu-Ledger-test-x86_64.apk
+          cp app/build/outputs/apk/debug/*.apk ci-artifacts/Huayoupu-Personal-debug-x86_64.apk
+          cp app/build/outputs/apk/androidTest/debug/*.apk ci-artifacts/Huayoupu-Personal-test-x86_64.apk
       - name: Enable emulator acceleration
         run: sudo chmod 666 /dev/kvm
       - name: Android storage, queue and inference regressions
@@ -147,31 +147,13 @@ jobs:
           item, = metadata['elements']
           output = pathlib.Path('ci-artifacts')
           output.mkdir(exist_ok=True)
-          name = f"Huayoupu-Ledger-{item['versionName']}-arm64-v8a-unsigned.apk"
+          name = f"Huayoupu-Personal-{item['versionName']}-arm64-v8a-unsigned.apk"
           shutil.copy2(root / item['outputFile'], output / name)
           (output / 'build-info.json').write_text(json.dumps({
               'package': metadata['applicationId'], 'version': item['versionName'],
               'versionCode': item['versionCode'], 'abi': 'arm64-v8a'
           }, indent=2) + '\n')
           PY
-      - name: Sign trusted master builds
-        if: github.repository == 'AldenHe/huayoupu-ledger' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          test -n "$ANDROID_KEYSTORE_BASE64" && test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo 'Configure the Android signing secrets before publishing master builds.'; exit 1; }
-          umask 077
-          keystore="$RUNNER_TEMP/huiming-release.p12"
-          trap 'rm -f "$keystore" "$RUNNER_TEMP/huiming-aligned.apk"' EXIT
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          unsigned=(ci-artifacts/*-unsigned.apk)
-          apk="${unsigned[0]%-unsigned.apk}.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -P 16 -f 4 "${unsigned[0]}" "$RUNNER_TEMP/huiming-aligned.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$keystore" --ks-key-alias huiming-ledger --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD --out "$apk" "$RUNNER_TEMP/huiming-aligned.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk" | tee ci-artifacts/signature.txt
-          rm "${unsigned[0]}"
       - name: Record checksum and build provenance
         run: |
           python - <<'PY'

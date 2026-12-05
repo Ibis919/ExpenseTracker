@@ -4,6 +4,8 @@ import android.database.sqlite.SQLiteDatabase
 import net.ankio.ledger.core.*
 import java.io.InputStream
 import java.io.OutputStream
+import java.math.BigInteger
+import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
 
@@ -47,20 +49,75 @@ object LegacyLedgerImport {
     }
 
     data class ArchivePage(val text: String, val hasNext: Boolean, val total: Int)
-    private const val scope = "花有谱原生统计不含只读支出、代付和关联退款；账户余额含未删除旧交易的净影响。回收站不入账。"
+    private const val scope = "原生统计仅含已转原生的记录。迁入的账户金额含未删除旧交易的净影响，回收站不入账。"
+    private const val maxNativeTime = 4_102_444_800_000L
+    private val maxNativeBalance = BigInteger.valueOf(Money.MAX_CENTS)
+
+    private class Balances(data: LegacyData) {
+        private val net = data.bases.mapValues { 0L }.toMutableMap()
+        val native = mutableMapOf<String, Long>()
+        val archive = mutableListOf<String>()
+
+        init {
+            fun adjust(method: String, amount: Long) {
+                if (method.isNotEmpty()) net[method] = (net[method] ?: 0L) + amount
+            }
+            for (row in data.rows) {
+                if (row.deleted) continue
+                adjust(row.method, effect(row))
+                if (row.type == "transfer") adjust(row.to, row.amount)
+            }
+            for ((method, delta) in net) {
+                val base = data.bases[method]
+                if (base == null && data.format == "JSON") {
+                    archive += "$method 未设置起始余额；旧交易净额 $delta 分"
+                    continue
+                }
+                val final = BigInteger.valueOf(base ?: 0L) + BigInteger.valueOf(delta)
+                if (final.abs() <= maxNativeBalance) native[method] = final.toLong()
+                else archive += "$method 金额 $final 分超出原生账户范围，仅存档"
+            }
+        }
+    }
+
+    private fun effect(row: LegacyRow) = if (row.type == "income" || row.type == "refund") row.amount else -row.amount
+
+    private fun nativeTime(row: LegacyRow, zone: ZoneId): Long? {
+        if (row.day.year !in 1969..2100 || row.created > maxNativeTime) return null
+        val noon = row.day.atTime(12, 0).atZone(zone)
+        val time = noon.toInstant().toEpochMilli().coerceIn(1L, maxNativeTime)
+        return time.takeIf { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() == row.day }
+    }
+
+    // Keep individual index rows small enough for CursorWindow and the archive dialog.
+    private fun displayText(text: String): String {
+        val limit = 4096
+        if (text.length <= limit) return text
+        val end = if (text[limit - 1].isHighSurrogate()) limit - 1 else limit
+        return text.take(end) + "…（全文见导出的旧账原件）"
+    }
 
     // seq -1: extension; seq 0: overview; positive keys: snapshot details in source order.
     private fun index(db: SQLiteDatabase, data: LegacyData) {
         db.execSQL("CREATE TABLE legacy_archive(seq INTEGER PRIMARY KEY, detail TEXT NOT NULL)")
         db.compileStatement("INSERT INTO legacy_archive VALUES(?,?)").use { insert ->
             fun add(seq: Long, text: String) { insert.bindLong(1,seq); insert.bindString(2,text); insert.executeInsert() }
-            add(-1,data.format.lowercase()); add(0,"${data.description}\n$scope")
+            val balanceNotes = Balances(data).archive
+            add(-1,data.format.lowercase())
+            add(0,(listOf(data.description, scope) + balanceNotes).joinToString("\n"))
+            val nativeIds = db.rawQuery("SELECT uid FROM records UNION ALL SELECT uid FROM account_transfers", null).use { c ->
+                buildSet { while (c.moveToNext()) add(c.getString(0)) }
+            }
             data.rows.forEachIndexed { i,r ->
-                val status = when { r.deleted -> "回收站·仅存档"; data.archiveOnly(r) -> "仅旧账只读"; else -> "导入时已转原生" }
+                val status = when {
+                    r.deleted -> "回收站·仅存档"
+                    uid("${data.format}:${r.id}") in nativeIds -> "导入时已转原生"
+                    else -> "仅旧账只读"
+                }
                 val type = when(r.type) { "expense" -> "支出"; "income" -> "收入"; "transfer" -> "互转"; else -> "退款" }
                 val account = r.method.ifEmpty { "未指定" } + if(r.to.isEmpty()) "" else " → ${r.to}"
-                add(i+1L,"[$status] ID ${r.id}｜${r.day}｜${if(r.excluded) "代付" else ""}$type ${java.math.BigDecimal.valueOf(r.amount,2).toPlainString()} 元｜${r.category}｜账户：$account" +
-                    (if(r.parent!=0L) "｜原支出 ID ${r.parent}" else "") + "｜预算豁免：${if(r.excluded) "是" else "否"}｜备注：${r.note}")
+                add(i+1L,"[$status] ID ${r.id}｜${r.day}｜${if(r.excluded) "代付" else ""}$type ${java.math.BigDecimal.valueOf(r.amount,2).toPlainString()} 元｜${displayText(r.category)}｜账户：$account" +
+                    (if(r.parent!=0L) "｜原支出 ID ${r.parent}" else "") + "｜预算豁免：${if(r.excluded) "是" else "否"}｜备注：${displayText(r.note)}")
             }
         }
     }
@@ -110,7 +167,7 @@ object LegacyLedgerImport {
         index(db,data ?: LegacyFormat.read(bytes.inputStream()).second)
     }
 
-    private class Plan(val data: LegacyData) {
+    private class Plan(val data: LegacyData, val balances: Balances) {
         val bills = mutableListOf<LedgerRecord>()
         val transfers = mutableListOf<AccountTransfer>()
         val accounts = mutableListOf<LedgerAccount>()
@@ -121,39 +178,34 @@ object LegacyLedgerImport {
             val n = if (already || problem != null) 0 else bills.size + transfers.size
             val total = data.rows.size
             val status = when { problem != null -> "整份不导入：$problem"; already -> "同一原件已导入，不再添加。"; else -> "待转原生 $n 条，仅归档 ${total-n} 条（含回收站）。" }
-            return Preview("${data.description}；交易共 $total 条。$status$scope 完整原件可原样导出。", problem == null && !already, n)
+            val details = balances.archive.joinToString("。", postfix = if (balances.archive.isEmpty()) "" else "。")
+            return Preview("${data.description}；交易共 $total 条。$status$scope$details 完整原件可原样导出。", problem == null && !already, n)
         }
     }
 
     private fun uid(key: String) = UUID.nameUUIDFromBytes("ExpenseTracker-v0.13.0:$key".toByteArray()).toString()
     private fun plan(store: LedgerStore, doc: Document): Plan {
         val data = doc.data
-        val p = Plan(data)
+        val p = Plan(data, Balances(data))
         original(store.readableDatabase)?.let {
             if (it.contentEquals(doc.source)) p.already = true else p.problem = "已迁移另一份文件；旧导出没有账本标识，不能安全追加重叠记录"
             return p
         }
-        val balances = data.bases.toMutableMap()
+        val balances = p.balances.native
         val zone = ZoneId.systemDefault()
-        for ((i,r) in data.rows.withIndex()) {
-            if (r.deleted) continue
-            val effect = if (r.type == "income" || r.type == "refund") r.amount else -r.amount
-            fun adjust(method: String, delta: Long) { if (method.isNotEmpty()) balances[method] = Math.addExact(balances[method] ?: 0L, delta) }
-            adjust(r.method,effect)
-            if (data.archiveOnly(r)) continue
-            val at = r.day.atTime(12,0).atZone(zone)
-            if (at.toLocalDate() != r.day) { p.problem = "第 ${i+1} 条日期在本机时区不存在"; return p }
-            val time = at.toInstant().toEpochMilli()
+        for (r in data.rows) {
+            if (data.requiresArchive(r) || (r.type == "transfer" && (r.method !in balances || r.to !in balances))) continue
+            val time = nativeTime(r, zone) ?: continue
             val key = uid("${data.format}:${r.id}")
             if (r.type == "transfer") {
-                adjust(r.to,r.amount)
                 p.transfers += AccountTransfer(key,uid(r.method),uid(r.to),r.amount,time,r.note)
             } else {
                 val direction = if (r.type == "income") Direction.INCOME else Direction.EXPENSE
+                val accountUid = r.method.takeIf(balances::containsKey)?.let(::uid)
                 p.categories += CustomCategory(r.category,direction)
                 p.bills += LedgerRecord(uid=key,capture=Capture(Source.MANUAL,"ExpenseTracker","",r.created.takeIf { it>0 } ?: time),
                     bill=ParsedBill(r.amount,direction,"旧账本",r.category,time,null,true,"",true),state=RecordState.POSTED,note=r.note,
-                    accountUid=r.method.takeIf { it.isNotEmpty() }?.let(::uid),accountEffect=if(r.method.isEmpty()) 0L else effect)
+                    accountUid=accountUid,accountEffect=if(accountUid==null) 0L else effect(r))
             }
         }
         val existing = store.accounts()
@@ -162,7 +214,6 @@ object LegacyLedgerImport {
             if (existing.any { it.uid == uid(name) || LedgerAccount.nameKey(it.name) == LedgerAccount.nameKey(name) || it.kind == kind }) {
                 p.problem = "$name 已有原生账户，不能覆盖或重复计算余额"; return p
             }
-            if (amount !in -Money.MAX_CENTS..Money.MAX_CENTS) { p.problem = "$name 最终余额超出范围"; return p }
             p.accounts += LedgerAccount(uid=uid(name),name=name,kind=kind,amountCents=amount)
         }
         val db = store.readableDatabase

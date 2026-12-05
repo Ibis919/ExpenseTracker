@@ -85,8 +85,8 @@ object LedgerBackup {
         var successful=false
         db.beginTransaction()
         try {
-            backup.legacySource?.let { LegacyLedgerImport.saveSource(db,it) }
             val count=store.mergeRestored(backup.records,backup.accounts,backup.categories,backup.transfers)
+            backup.legacySource?.let { LegacyLedgerImport.saveSource(db,it) }
             if(!hadAccounts) {
                 if(backup.defaultAccountUid!=null)store.setDefaultAccount(backup.defaultAccountUid)
                 backup.channelDefaultAccounts.forEach { (channel,uid)->store.setChannelDefaultAccount(channel,uid) }

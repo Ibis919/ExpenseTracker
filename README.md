@@ -1,11 +1,15 @@
-# 花有谱 · 个人账本 0.14.0
+# 花有谱 · 个人账本
 
-这是以 [花有谱 v0.5.114-v6](https://github.com/AldenHe/huayoupu-ledger/tree/ea07c243198887b5c1131d29268c8ed0f7c0c13e) 为主体的个人定制版，不是给原 ExpenseTracker 再加一组功能。账本界面、资产、统计、本机识别及备份沿用花有谱。新版没有银行账单导入、字段映射或银行连接。它与 [ExpenseTracker 0.13.0](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.13.0) 是两个独立安装的应用，不会自动读取旧版数据库。
+个人版基于 [花有谱 v0.5.114-v6](https://github.com/AldenHe/huayoupu-ledger/tree/ea07c243198887b5c1131d29268c8ed0f7c0c13e)，沿用它的账本、资产、统计、离线识别及备份界面。新建账户支持微信、支付宝、现金和自定义。
+
+**[下载个人版 v0.14.1](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.14.1)**，适用于 Android 11 及以上的 ARM64 手机。个人版可以与 [ExpenseTracker v0.13.0](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.13.0) 并排安装。试装过个人版 v0.14.0 的用户可覆盖安装并继续使用自己的新版账本。
+
+[隐私政策](app/src/main/assets/policies/privacy.txt) · [使用条款](app/src/main/assets/policies/terms.txt) · [版本说明](docs/releases/v0.14.1.md) · [第三方许可](NOTICE.md)
 
 ## 先把旧账搬过来
 
 1. **不要卸载旧版。** 在 ExpenseTracker 0.13.0 的「设置 → 完整备份与恢复 → 保存完整备份」把 JSON 存到手机文件夹。不要上传账单。
-2. 安装本分支的 **Android 11+、ARM64** 单 APK。在创建同名微信/支付宝账户之前，打开新版「我的 → 账单与备份 → 从旧版记账导入」，选择刚保存的文件。先看预览，再确认。也可选旧版导出的固定九列 CSV，但 CSV 没有起始余额、预算和模板。
+2. 安装 Release 里的 **Android 11+、ARM64** 单 APK。在创建同名微信/支付宝账户之前，打开新版「我的 → 账单与备份 → 从旧版记账导入」，选择刚保存的文件。先看预览，再确认。也可选旧版导出的固定九列 CSV，但 CSV 没有起始余额、预算和模板。
 3. 在「资产」核对微信、支付宝余额；在「账单与备份 → 旧账原件与明细」查看旧账或原样导出。建议同时保留旧版备份，核对完再决定是否停用旧软件。
 
 普通收支和内部转账会进入新账本。代付、有关联退款的整组支出和退款留在只读旧账里，不伪装成收入，也不会重复算进新版消费图；完整 JSON 的账户余额包括所有未删除旧流水的实际影响。回收站不复活，旧模板和周期规则不会自动执行。旧预算、分类图标和其他原始信息可从原件取回，不会覆盖新版设置。只允许一份旧账来源；再次导入同一文件不重记，另一份可能重叠的文件或目标账户冲突会被拒绝。输入最多 4 MiB、20,000 项。
@@ -19,8 +23,8 @@
 
 ## 构建与来源
 
-本次为本地试装版，包名 `com.ibis.expense.personal`、versionCode `34`。它不会替换旧包 `com.ibis.expense` 或上游 `net.ankio.ledger`。不要用上游的 APK 或旧版更新清单代替本分支产物。
+本版本包名为 `com.ibis.expense.personal`，versionCode `35`。Release 提供签名 APK、SHA-256 和对应的完整源码 ZIP。旧版 `com.ibis.expense` 使用独立更新渠道。
 
-构建需要 JDK 21、Android SDK 36、Python 和 Node.js；先运行 `python scripts/prepare-ledger-build.py --abi arm64-v8a` 准备哈希锁定的 OCR 依赖，再运行 `./gradlew -PledgerAbi=arm64-v8a :core:test :app:testDebugUnitTest :app:assembleRelease :app:lintVitalRelease`（Windows 使用 `gradlew.bat`）。未签名的构建产物不能直接安装；本地签名后再分发。详见[改动与验收说明](docs/personal-v0.14.0.md)。
+构建需要 JDK 21、Android SDK 36、Python 和 Node.js；先运行 `python scripts/prepare-ledger-build.py --abi arm64-v8a` 准备哈希锁定的 OCR 依赖，再运行 `./gradlew -PledgerAbi=arm64-v8a :core:test :app:testDebugUnitTest :app:assembleRelease :app:lintVitalRelease`（Windows 使用 `gradlew.bat`）。未签名的构建产物不能直接安装；本地签名后再分发。详见[改动与验收说明](docs/personal-migration.md)。
 
 [上游界面预览](https://github.com/AldenHe/huayoupu-ledger/tree/ea07c243198887b5c1131d29268c8ed0f7c0c13e#界面预览)是上游参考图，不是个人版的实机验收。个人版保留上游 [GPL-3.0-only](LICENSE) 和[第三方署名](NOTICE.md)；旧项目的相关部分保留其 [MIT 声明](app/src/main/assets/licenses/expensetracker-MIT.txt)。

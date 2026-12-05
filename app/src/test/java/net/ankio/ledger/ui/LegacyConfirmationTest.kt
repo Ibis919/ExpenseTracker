@@ -5,7 +5,7 @@ import org.junit.Test
 
 class LegacyConfirmationTest {
     @Test fun knownReadWarningsKeepTheirLocationAndReason() {
-        for (warning in listOf("文件须为 UTF-8", "CSV 第 2 行：金额格式无效", "旧 JSON：records 第 12 项：缺少代付标记", "第 3 条交易：退款与原支出不一致")) {
+        for (warning in listOf("文件须为 UTF-8", "CSV 第 2 行：记账日期无效", "旧 JSON：records 第 12 项：缺少代付标记", "第 2 条交易：分类不能为空", "第 3 条交易：退款与原支出不一致")) {
             assertEquals(warning, legacyReadWarning(warning))
         }
     }

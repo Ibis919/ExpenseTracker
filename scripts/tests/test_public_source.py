@@ -12,13 +12,16 @@ class PublicSourceTest(unittest.TestCase):
     def test_build_inputs_and_original_notices_are_public(self):
         for name in ['app/src/main/assets/web/app.js', 'third_party/ocr-runtime/opencv-minimal-arm64-v8a.aar',
                      'gradle/wrapper/gradle-wrapper.jar', 'NOTICE.md',
-                     '.github/workflows/android.yml', 'tools/ui-checks/package-lock.json']:
+                     '.github/workflows/android.yml', 'tools/ui-checks/package-lock.json',
+                     'docs/personal-migration.md', 'docs/releases/v0.14.1.md',
+                     'app/src/main/assets/policies/privacy.txt', 'app/src/main/assets/policies/terms.txt']:
             self.assertTrue(MODULE.publishable(name), name)
 
     def test_private_artifacts_are_excluded_even_when_tracked(self):
         for name in ['output/capture.png', 'artifacts/app.apk', '.tools/private.txt', 'local.properties',
                      'app/build/generated/model.onnx', 'tools/ui-checks/node_modules/a/index.js',
-                     'signing/release.jks', 'docs/sources.md', 'app/ledger.db', '.env', 'scripts/__pycache__/a.pyc']:
+                     'signing/release.jks', 'app/keystore.properties', 'app/keystore/signing.txt',
+                     'docs/sources.md', 'app/ledger.db', '.env', 'scripts/__pycache__/a.pyc']:
             self.assertFalse(MODULE.publishable(name), name)
 
     def test_path_escape_is_rejected(self):
