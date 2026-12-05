@@ -1038,7 +1038,9 @@ class UiLayoutTest {
         await("点开搜索后应展开搜索框") {
             nodes().any { it.config.getOrNull(SemanticsActions.SetText)?.action != null }
         }
-        await("搜索面板应同时展开筛选入口") { clickNode("筛选") != null }
+        await("搜索面板应同时展开筛选入口") {
+            clickNode("筛选")?.config?.getOrNull(SemanticsProperties.TestTag) == "ledger-search-filter"
+        }
         screenshot("ledger-search-open")
     }
 

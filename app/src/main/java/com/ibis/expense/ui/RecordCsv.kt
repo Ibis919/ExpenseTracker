@@ -7,7 +7,7 @@ import java.time.LocalDate
 
 data class CsvRecords(val records: List<ExpenseRecord>, val skipped: Int)
 
-private const val RECORD_CSV_HEADER = "日期,金额,分类,备注,代付,支付方式,类型,转入账户,原记录序号"
+internal const val RECORD_CSV_HEADER = "日期,金额,分类,备注,代付,支付方式,类型,转入账户,原记录序号"
 
 fun encodeRecordCsv(records: List<ExpenseRecord>): String {
     validateTransactions(records)
@@ -88,7 +88,12 @@ fun decodeRecordCsv(content: String): CsvRecords {
     return CsvRecords(records, skipped)
 }
 
-private fun parseRecordCsv(content: String): List<List<String>> {
+internal fun parseRecordCsv(
+    content: String,
+    maxRows: Int = Int.MAX_VALUE,
+    maxColumns: Int = Int.MAX_VALUE,
+    maxFieldLength: Int = Int.MAX_VALUE
+): List<List<String>> {
     val rows = mutableListOf<List<String>>()
     val fields = mutableListOf<String>()
     val field = StringBuilder()
@@ -96,6 +101,7 @@ private fun parseRecordCsv(content: String): List<List<String>> {
     var afterQuotes = false
 
     fun finishField() {
+        require(fields.size < maxColumns) { "CSV 列数超过 $maxColumns" }
         fields.add(field.toString())
         field.clear()
         afterQuotes = false
@@ -103,7 +109,10 @@ private fun parseRecordCsv(content: String): List<List<String>> {
 
     fun finishRow() {
         finishField()
-        if (fields.size > 1 || fields.any { it.isNotBlank() }) rows.add(fields.toList())
+        if (fields.size > 1 || fields.any { it.isNotBlank() }) {
+            require(rows.size < maxRows) { "CSV 超过 $maxRows 行（含表头）" }
+            rows.add(fields.toList())
+        }
         fields.clear()
     }
 
@@ -131,6 +140,7 @@ private fun parseRecordCsv(content: String): List<List<String>> {
             afterQuotes && !c.isWhitespace() -> throw IllegalArgumentException("CSV 引号格式错误")
             !afterQuotes -> field.append(c)
         }
+        require(field.length <= maxFieldLength) { "CSV 单个字段超过 $maxFieldLength 字符" }
         index++
     }
     if (inQuotes) throw IllegalArgumentException("CSV 引号未闭合")

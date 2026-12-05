@@ -432,7 +432,7 @@ private fun SearchPanel(
         )
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onOpenFilters) {
+            TextButton(onClick = onOpenFilters, modifier = Modifier.testTag("ledger-search-filter")) {
                 Text(if (filter.isActive) "✓ 筛选已应用" else "筛选")
             }
             if (value.isNotBlank() || filter.isActive) {

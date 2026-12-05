@@ -85,9 +85,15 @@ fun StatsScreen(vm: AppViewModel) {
     val state = vm.statsState.collectAsState().value
     val categories by vm.categoriesState.collectAsState()
     val emoji = remember(categories) { categories.associate { it.name to it.emoji } }
+    var showCashFlow by rememberSaveable { mutableStateOf(false) }
+    if (showCashFlow && state != null) {
+        CashFlowDialog(state.cashFlow, onDismiss = { showCashFlow = false })
+    }
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("统计") })
+            TopAppBar(title = { Text("统计") }, actions = {
+                TextButton(enabled = state != null, onClick = { showCashFlow = true }) { Text("现金流报告") }
+            })
         }
     ) { padding ->
         val s = state
@@ -129,6 +135,32 @@ fun StatsScreen(vm: AppViewModel) {
             }
         }
     }
+}
+
+@Composable
+private fun CashFlowDialog(months: List<MonthlyCashFlow>, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("近六个月现金流") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("按全账本记录日期统计，包含未关联账户的记录。与预算不同，代付计入流出，内部转账不计入。净流入表示当月收支差额，不是账户余额。")
+                months.forEachIndexed { index, m ->
+                    Column {
+                        Text("${m.month.year}年${m.month.monthValue}月" + if (index == 0) " · 查看月份" else "",
+                            style = MaterialTheme.typography.titleMedium)
+                        Text("净流入 ${amountLabel(m.netInflowCents)}", fontWeight = FontWeight.SemiBold)
+                        Text("实际流入 ${amountLabel(m.inflowCents)} · 实际流出 ${amountLabel(m.expenseCents)}")
+                        if (index == 0 || m.refundCents != 0L) {
+                            Text("收入 ${amountLabel(m.incomeCents)} · 退款 ${amountLabel(m.refundCents)}")
+                            Text("扣除退款后净支出 ${amountLabel(m.netExpenseCents)}")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } }
+    )
 }
 
 @Composable

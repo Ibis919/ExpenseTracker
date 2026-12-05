@@ -87,7 +87,8 @@ data class StatsState(
     val monthRecords: List<ExpenseRecord>,
     val trend: List<MonthSpent>,
     val prevMonthTotalCents: Long,
-    val prevCategoryTotals: List<CategoryTotal>
+    val prevCategoryTotals: List<CategoryTotal>,
+    val cashFlow: List<MonthlyCashFlow>
 )
 
 data class SearchState(
@@ -175,7 +176,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 monthRecords = byMonth[month].orEmpty().filter { !it.excluded && it.type in listOf(TransactionType.EXPENSE, TransactionType.REFUND) },
                 trend = trend,
                 prevMonthTotalCents = prevCatTotals.sumOf { it.totalCents },
-                prevCategoryTotals = prevCatTotals
+                prevCategoryTotals = prevCatTotals,
+                cashFlow = monthlyCashFlow(month, byMonth)
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -631,6 +633,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     data class ImportOutcome(val imported: Int, val skipped: Int)
+
+    private val bankImportStore = BankImportStore(db, getApplication<Application>().contentResolver)
+
+    internal suspend fun readBankFile(uri: Uri): Result<BankTable> = bankImportStore.readBankFile(uri)
+
+    internal suspend fun previewBankImport(table: BankTable, mapping: BankMapping, paymentMethod: String): Result<BankPreview> =
+        bankImportStore.previewBankImport(table, mapping, paymentMethod)
+
+    internal suspend fun appendBankImport(preview: BankPreview, selected: Set<Int>): Result<Int> =
+        bankImportStore.appendBankImport(preview, selected)
 
     suspend fun importCsv(uri: Uri, replace: Boolean): Result<ImportOutcome> = withContext(Dispatchers.IO) {
         try {

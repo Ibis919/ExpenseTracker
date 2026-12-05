@@ -408,6 +408,8 @@ fun SettingsScreen(
                 Text("📥 导入 CSV")
             }
             Spacer(Modifier.height(8.dp))
+            BankImportSection(vm)
+            Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = onOpenRecurring,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -455,6 +457,7 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            LocalApkExportSection()
             Spacer(Modifier.height(24.dp))
         }
     }

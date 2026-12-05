@@ -7,7 +7,10 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val keystorePropsFile = rootProject.file("keystore.properties")
+// Worktrees can reuse the owner's local configuration without copying the key or its passwords.
+val keystorePropsFile = rootProject.file(
+    providers.environmentVariable("EXPENSE_SIGNING_PROPERTIES").orNull ?: "keystore.properties"
+)
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
 }
@@ -20,14 +23,14 @@ android {
         applicationId = "com.ibis.expense"
         minSdk = 26
         targetSdk = 34
-        versionCode = 32
-        versionName = "0.12.5"
+        versionCode = 33
+        versionName = "0.13.0"
     }
 
     signingConfigs {
         if (keystorePropsFile.exists()) {
             create("release") {
-                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storeFile = keystorePropsFile.resolveSibling(keystoreProps.getProperty("storeFile"))
                 storePassword = keystoreProps.getProperty("storePassword")
                 keyAlias = keystoreProps.getProperty("keyAlias")
                 keyPassword = keystoreProps.getProperty("keyPassword")
@@ -37,8 +40,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = if (keystorePropsFile.exists()) signingConfigs.getByName("release")
-                            else signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     compileOptions {

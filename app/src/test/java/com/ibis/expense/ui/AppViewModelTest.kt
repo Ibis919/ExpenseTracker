@@ -193,16 +193,11 @@ class AppViewModelTest {
             }!!.days.flatMap { it.records }.single()
         }
 
-        vm.updateRecord(displayed, 2500, day, "交通", "修改后的备注", excluded = true)
-        val updated = withTimeout(5_000) {
-            var current: ExpenseRecord
-            do {
-                current = db.dao().getAllOnce().single()
-                if (current.amountCents != 2500L) delay(10)
-            } while (current.amountCents != 2500L)
-            current
-        }
-
+        // updateRecord returns only after its Room transaction commits. Surface a write error
+        // directly rather than turning it into a timeout while polling the old amount.
+        vm.updateRecord(displayed, 2500, day, "交通", "修改后的备注", excluded = true).getOrThrow()
+        val updated = db.dao().getAllOnce().single()
+        assertEquals(2500L, updated.amountCents)
         assertEquals(42L, updated.recurringId)
         assertEquals(original.createdAt, updated.createdAt)
         assertEquals("交通", updated.category)
