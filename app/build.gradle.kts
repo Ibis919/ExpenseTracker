@@ -1,74 +1,140 @@
+import org.gradle.api.tasks.PathSensitivity
 import java.util.Properties
 
-plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.plugin.compose")
-    id("com.google.devtools.ksp")
-}
+plugins { id("com.android.application"); kotlin("android") }
 
-// Worktrees can reuse the owner's local configuration without copying the key or its passwords.
-val keystorePropsFile = rootProject.file(
-    providers.environmentVariable("EXPENSE_SIGNING_PROPERTIES").orNull ?: "keystore.properties"
-)
-val keystoreProps = Properties().apply {
-    if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
-}
+val ledgerAbi = providers.gradleProperty("ledgerAbi").getOrElse("arm64-v8a")
+require(ledgerAbi in listOf("arm64-v8a", "x86_64")) { "Unsupported ledger ABI" }
 
-android {
-    namespace = "com.ibis.expense"
-    compileSdk = 34
-
-    defaultConfig {
-        applicationId = "com.ibis.expense"
-        minSdk = 26
-        targetSdk = 34
-        versionCode = 33
-        versionName = "0.13.0"
+val webProtectionDirectory = rootProject.layout.projectDirectory.dir("tools/web-protection")
+val installReleaseWebTools by tasks.registering(Exec::class) {
+    description = "Installs the locked, build-time-only JavaScript protection tool."
+    inputs.files(webProtectionDirectory.file("package.json"), webProtectionDirectory.file("package-lock.json"))
+    outputs.dir(webProtectionDirectory.dir("node_modules"))
+    workingDir(webProtectionDirectory)
+    if (System.getProperty("os.name").startsWith("Windows")) {
+        commandLine("cmd", "/c", "npm.cmd", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+    } else {
+        commandLine("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
     }
+}
 
-    signingConfigs {
-        if (keystorePropsFile.exists()) {
-            create("release") {
-                storeFile = keystorePropsFile.resolveSibling(keystoreProps.getProperty("storeFile"))
-                storePassword = keystoreProps.getProperty("storePassword")
-                keyAlias = keystoreProps.getProperty("keyAlias")
-                keyPassword = keystoreProps.getProperty("keyPassword")
+abstract class PrepareLedgerAssets : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceAssets: DirectoryProperty
+    @get:Internal
+    abstract val protectionTools: DirectoryProperty
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val protectionSources: ConfigurableFileCollection
+    @get:Input abstract val protectJavaScript: Property<Boolean>
+    @get:Input abstract val targetAbi: Property<String>
+    @get:Input abstract val runtimeCoordinates: ListProperty<String>
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val v6Inputs: ConfigurableFileCollection
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction fun prepare() {
+        project.exec {
+            commandLine("node", protectionTools.file("prepare-assets.cjs").get().asFile.absolutePath,
+                sourceAssets.get().asFile.absolutePath, outputDirectory.get().asFile.absolutePath,
+                if (protectJavaScript.get()) "release" else "debug")
+        }
+        run {
+            val coordinates = temporaryDir.resolve("coordinates.txt")
+            coordinates.writeText(runtimeCoordinates.get().joinToString("\n"))
+            project.exec {
+                commandLine(project.providers.gradleProperty("ledgerPython").getOrElse("python"),
+                    project.rootProject.file("scripts/prepare-ledger-v6-assets.py"),
+                    "--output", outputDirectory.get().asFile, "--abi", targetAbi.get(), "--coordinates", coordinates)
             }
+        }
+    }
+}
+android {
+    namespace = "net.ankio.ledger"
+    compileSdk = 36
+    // Keep the fixed Chinese interface available even when installed on an English device.
+    bundle { language { enableSplit = false } }
+    defaultConfig {
+        // Separate installation from both ExpenseTracker v0.13.0 and upstream Huayoupu.
+        applicationId = "com.ibis.expense.personal"
+        minSdk = 30
+        targetSdk = 36
+        versionCode = 36
+        versionName = "0.14.2"
+        buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
+        buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
+        testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
+        ndk { abiFilters += ledgerAbi }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+    kotlinOptions { jvmTarget = "21" }
+    buildFeatures { buildConfig = true }
+    // Every variant consumes one generated copy: no duplicate asset overlays and no source rewriting.
+    sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
+    // Signing is opt-in. No keystore belongs in source control and the release never uses a debug key.
+    val signingFile = providers.environmentVariable("EXPENSE_SIGNING_PROPERTIES").orNull?.let(rootProject::file)
+    if (signingFile != null) {
+        require(signingFile.isFile) { "Signing configuration file not found" }
+        val keys = Properties().apply { signingFile.inputStream().use { load(it) } }
+        signingConfigs.create("personalRelease") {
+            fun field(name: String) = requireNotNull(keys.getProperty(name)) { "Missing signing field: $name" }
+            storeFile = signingFile.resolveSibling(field("storeFile"))
+            storePassword = field("storePassword")
+            keyAlias = field("keyAlias")
+            keyPassword = field("keyPassword")
         }
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
-            signingConfig = signingConfigs.findByName("release")
+            signingConfig = signingConfigs.findByName("personalRelease")
+            isDebuggable = false
+            isJniDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-    buildFeatures {
-        compose = true
-    }
-    testOptions {
-        unitTests.isIncludeAndroidResources = true
     }
 }
 
+androidComponents {
+    onVariants { variant ->
+        val protected = variant.buildType == "release"
+        val assetsTask = tasks.register<PrepareLedgerAssets>("prepare${variant.name.replaceFirstChar { it.uppercase() }}LedgerAssets") {
+            sourceAssets.set(layout.projectDirectory.dir("src/main/assets"))
+            protectionTools.set(webProtectionDirectory)
+            protectionSources.from(webProtectionDirectory.file("prepare-assets.cjs"),
+                rootProject.file("LICENSE"),
+                webProtectionDirectory.file("package.json"), webProtectionDirectory.file("package-lock.json"),
+                webProtectionDirectory.file("LICENSE.javascript-obfuscator.BSD"))
+            protectJavaScript.set(protected)
+            targetAbi.set(ledgerAbi)
+            runtimeCoordinates.set(providers.provider {
+                configurations.getByName("${variant.name}RuntimeClasspath").incoming.resolutionResult.allComponents
+                    .mapNotNull { it.moduleVersion?.let { id -> "${id.group}:${id.name}:${id.version}" } }.distinct()
+            })
+            v6Inputs.from(rootProject.file("scripts/prepare-ledger-v6-assets.py"),
+                rootProject.file("third_party/ocr-runtime/config/upstream-lock.json"), rootProject.file("third_party/ocr-runtime/config/ledger-v6-runtime-lock.json"),
+                rootProject.fileTree("third_party/ocr-runtime/licenses"),
+                rootProject.fileTree(".tools/ocr-ab/sdk/src/main"), rootProject.file(".tools/ocr-ab/sdk/LICENSE"),
+                rootProject.file(".tools/ocr-ab/sdk/proguard-rules.pro"),
+                rootProject.fileTree(".tools/ocr-ab/v6-assets"), rootProject.fileTree(".tools/ocr-native") { include("*-$ledgerAbi.aar") })
+            outputDirectory.set(layout.buildDirectory.dir("generated/ledgerAssets/${variant.name}"))
+            if (protected) dependsOn(installReleaseWebTools)
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(assetsTask, PrepareLedgerAssets::outputDirectory)
+    }
+}
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2024.09.00"))
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.activity:activity-compose:1.9.2")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    implementation(project(":core"))
+    implementation(project(":paddle-ocr-sdk"))
+    implementation("androidx.core:core-ktx:1.16.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("org.robolectric:robolectric:4.13")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
 }
