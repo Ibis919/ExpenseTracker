@@ -291,7 +291,12 @@ class RecognitionBanner(private val service:Context) {
         "不是已支持的应用" in message -> "请进入支持的账单页面"
         "截图" in message && ("无法" in message || "不能" in message) -> "当前页面无法截图"
         "无障碍" in message || "页面识别权限" in message -> DevicePermissionGuidance.current.permissionMessage
-        "未识别到" in message -> "未识别到金额，请重试"
+        // The generated reason names what failed. Collapsing every one of them into
+        // 「未识别到金额」 told the user the amount was unreadable when the page had simply
+        // produced no bill at all, which points at an entirely different fix.
+        "未识别到单笔账单" in message -> "未识别到账单，请重试"
+        "未识别到金额" in message -> "未识别到金额，请重试"
+        "未识别到" in message -> "未识别到账单内容，请重试"
         "正在识别" in message -> "正在识别…"
         message.length<=20 -> message
         "识别失败" in message -> "识别失败，请重试"

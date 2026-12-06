@@ -1,5 +1,5 @@
 {
-  "version": "0.14.9",
-  "notes": "摇一摇只记支出，转账和红包不再被当成收入。检查更新改为并行请求国内镜像，可在应用内直接下载安装。识别成功后的卡片可直接填写备注。",
-  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.9/JiYiBi-0.14.9-arm64.apk"
+  "version": "0.14.10",
+  "notes": "修好给别人转账的识别：转账成功后账单页只写「名字已收款」时，现在会正确记为支出。识别失败的提示不再一律说成「未识别到金额」，会说明真正原因。",
+  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.10/JiYiBi-0.14.10-arm64.apk"
 }

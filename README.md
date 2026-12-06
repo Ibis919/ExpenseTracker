@@ -2,7 +2,7 @@
 
 离线 Android 记账应用。新版基于花有谱，支持手工记账、微信和支付宝付款识别、账户余额、统计与本地备份。新建账户可选微信、支付宝、现金或自定义。[上游源码](https://github.com/AldenHe/huayoupu-ledger/tree/ea07c243198887b5c1131d29268c8ed0f7c0c13e)
 
-**下载 记一笔 v0.14.9**，适用于 Android 11 及以上的 ARM64 手机。已装 v0.14.0–v0.14.8 的可直接覆盖安装，账本与月限额保留；v0.13.0 和新版可以并排安装。[签名 APK](https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.9/JiYiBi-0.14.9-arm64.apk) · [发布说明与源码](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.14.9)
+**下载 记一笔 v0.14.10**，适用于 Android 11 及以上的 ARM64 手机。已装 v0.14.0–v0.14.9 的可直接覆盖安装，账本与月限额保留；v0.13.0 和新版可以并排安装。[签名 APK](https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.10/JiYiBi-0.14.10-arm64.apk) · [发布说明与源码](https://github.com/Ibis919/ExpenseTracker/releases/tag/v0.14.10)
 
 装好以后不需要再手动找下载链接：打开「关于 记一笔 → 检查更新」，有新版时可直接下载并安装。只有点这个按钮时应用才联网，平时记账、识别与备份全程离线；详见[隐私政策](app/src/main/assets/policies/privacy.txt)。
 

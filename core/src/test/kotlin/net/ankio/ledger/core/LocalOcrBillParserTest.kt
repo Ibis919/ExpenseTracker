@@ -191,7 +191,48 @@ class LocalOcrBillParserTest {
         assertEquals(6600L, redPacket.amountCents)
     }
 
-    /** The incoming counterpart must stay income: it never says 转账给 or 已存入零钱. */
+    /**
+     * The page as it actually renders on a phone: the counterparty accepted, then the
+     * amount, then both timestamps. There is no 转账金额 label and no 转账给, so the
+     * only evidence is 「已收款」 on the name line.
+     */
+    @Test fun sentTransferWithOnlyTheCounterpartyNameAndAcceptedIsAnExpense() {
+        val sent = parse("张三已收款", "¥88.00", "转账时间：2026年10月17日 12:00:00",
+            "收款时间：2026年10月17日 12:01:00")!!
+        assertEquals(Direction.EXPENSE, sent.direction)
+        assertEquals(8800L, sent.amountCents)
+        assertTrue(sent.reliable)
+    }
+
+    /** The same four-line page, but the money landed in your own wallet: still income. */
+    @Test fun moneyInYourOwnWalletOnTheSameLayoutIsIncome() {
+        val incoming = parse("微信转账", "¥88.00", "已存入零钱",
+            "转账时间：2026年10月17日 12:00:00", "收款时间：2026年10月17日 12:01:00")!!
+        assertEquals(Direction.INCOME, incoming.direction)
+        assertEquals(8800L, incoming.amountCents)
+    }
+
+    /**
+     * The real sent-transfer page shows the recipient's acceptance — 「已收款」 — which
+     * also matches the income keywords, and may carry no 转账给 at all. The amount label
+     * is what settles it: 「转账金额」 is the payer's wording.
+     */
+    @Test fun sentTransferWhosePageSaysOnlyReceivedIsStillAnExpense() {
+        val sent = parse("微信转账", "转账金额", "¥88.00", "已收款", "转账时间：2026年10月17日 12:00:00",
+            "收款时间：2026年10月17日 12:01:00")!!
+        assertEquals(Direction.EXPENSE, sent.direction)
+        assertEquals(8800L, sent.amountCents)
+    }
+
+    /** 「已存入零钱」 means the money landed in *your* wallet, so it must stay income. */
+    @Test fun moneyArrivingInYourOwnWalletIsIncomeNotExpense() {
+        val incoming = parse("微信转账", "收款金额", "¥88.00", "已存入零钱",
+            "付款方：合成付款人", "交易时间：2026年10月17日 12:00:00")!!
+        assertEquals(Direction.INCOME, incoming.direction)
+        assertEquals(8800L, incoming.amountCents)
+    }
+
+    /** The incoming counterpart must stay income: it never says 转账给 or 已存入对方零钱. */
     @Test fun receivedMoneyStaysIncome() {
         val received = parse("收入", "收款成功", "收款金额：88.00元", "付款方：合成付款人",
             "交易时间：2026年10月17日 12:00:00")!!
