@@ -17,7 +17,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** Print layout is data-driven; PNG is streamed in strips instead of allocating a giant bitmap. */
-class ReportPaper(private val report:BillReport,private val attachmentIds:Map<String,String> = emptyMap(),private val attachmentIndex:List<String> = emptyList()) {
+class ReportPaper(private val report:BillReport) {
     private data class Line(val text:String,val right:String="",val style:Int=0)
     private data class BillBlock(val first:Int,val end:Int,val continuation:List<Line>)
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
@@ -46,7 +46,6 @@ class ReportPaper(private val report:BillReport,private val attachmentIds:Map<St
         if(criteria.tags.isNotEmpty())add("标签 · ${if(criteria.matchAll)"全部满足" else "包含任一"}：${criteria.tags.joinToString("、")}",style=3)
         if(criteria.category.isNotEmpty())add("分类 · ${criteria.category}",style=3)
         if(criteria.direction.isNotEmpty())add("收支 · ${if(criteria.direction=="INCOME")"收入" else "支出"}",style=3)
-        if(criteria.reimbursement.isNotEmpty())add("报销 · ${if(criteria.reimbursement=="required")"需要报销" else "不需要报销"}",style=3)
         rule();add("支出合计","¥ ${Money.display(report.expense)}",2)
         add("收入合计","¥ ${Money.display(report.income)}",2)
         add("结余","¥ ${Money.display(report.income-report.expense)}",2)
@@ -61,10 +60,8 @@ class ReportPaper(private val report:BillReport,private val attachmentIds:Map<St
             val merchant="${r.merchant.ifEmpty { "未填写商户" }} · ${r.category}"
             add(date,amount)
             add(merchant)
-            add("报销：${if(r.requiresReimbursement)"需要" else "不需要"}",style=3)
             if(r.tags.isNotEmpty())add("标签：${r.tags.joinToString("、")}",style=3)
             if(r.note.isNotEmpty())add("备注：${r.note}",style=3)
-            attachmentIds[r.uid]?.takeIf {it.isNotEmpty()}?.let {add("附件编号：$it",style=3)}
             lines+=Line("")
             // Continuation identity is bounded even when the original merchant spans a page.
             paint.textSize=32f
@@ -73,7 +70,6 @@ class ReportPaper(private val report:BillReport,private val attachmentIds:Map<St
             bills+=BillBlock(first,lines.size,listOf(Line("账单明细（续）",style=3),Line(date,amount),Line(continuationMerchant)))
         }
         if(report.rows.isEmpty())add("此范围没有已入账账单。",style=3)
-        if(attachmentIndex.isNotEmpty()){rule();add("原始附件索引",style=2);attachmentIndex.forEach {add(it,style=3)}}
         rule();add("仅已入账账单，金额为退款后的最终入账金额。",style=3)
         add("本份汇总生成后，账本修改不会改变导出内容。",style=3)
         add("生成于 ${formatter.format(Instant.ofEpochMilli(report.createdAt))} · ${report.token.take(8)}",style=3)

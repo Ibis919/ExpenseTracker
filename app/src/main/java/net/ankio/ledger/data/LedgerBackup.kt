@@ -11,7 +11,7 @@ import java.util.UUID
 data class ValidatedBackup(val records: List<LedgerRecord>, val channels: Map<ChannelSettings.Channel, Boolean>,
     val accounts: List<LedgerAccount> = emptyList(), val categories: List<CustomCategory> = emptyList(),
     val histories:Map<String,List<RestoredCaptureHistory>> = emptyMap(),
-    val reimbursement: JSONObject? = null, val defaultAccountUid:String? = null,
+    val defaultAccountUid:String? = null,
     val channelDefaultAccounts:Map<String,String> = emptyMap(),
     val transfers:List<AccountTransfer> = emptyList(), val legacySource:ByteArray? = null)
 
@@ -60,22 +60,17 @@ object LedgerBackup {
         val root=JSONObject(encode(records, channels, store.accounts(), store.customCategories(),store.defaultAccount()?.uid,store.channelDefaultAccounts(),AccountTransfers(store).list()))
         attachLegacySource(root,store)
         root.put("histories",historiesJson(store,records))
-        val reimbursement=ReimbursementStore(store.reimbursementContext,store).backupMetadata()
-        require(reimbursement.getJSONArray("attachments").length()==0) { "报销原件请使用完整 ZIP 备份" }
-        root.put("reimbursement",reimbursement)
         root.toString().also { require(it.toByteArray(Charsets.UTF_8).size<=MAX_BYTES) { "备份及截图超过 16 MB" } }
     }
 
     /** Only newly imported UUIDs receive history; restoring must not overwrite later local edits. */
-    fun restore(store:LedgerStore,backup:ValidatedBackup,originalFiles:Map<String,java.io.File> = emptyMap(),restoreMedia:(LedgerRecord)->Unit={ record ->
+    fun restore(store:LedgerStore,backup:ValidatedBackup,restoreMedia:(LedgerRecord)->Unit={ record ->
         backup.histories[record.uid]?.let { store.restoreHistory(record.id,it) }
     }):Int=synchronized(store) {
         validateChannelDefaults(backup.channelDefaultAccounts,backup.accounts)
         val old=store.activeRecordIdsByUid()
         val hadAccounts=store.accounts().isNotEmpty()
         val db=store.writableDatabase
-        val createdOriginals=mutableListOf<java.io.File>()
-        var successful=false
         db.beginTransaction()
         try {
             val count=store.mergeRestored(backup.records,backup.accounts,backup.categories,backup.transfers)
@@ -85,19 +80,14 @@ object LedgerBackup {
                 backup.channelDefaultAccounts.forEach { (channel,uid)->store.setChannelDefaultAccount(channel,uid) }
             }
             for((uid,id) in store.activeRecordIdsByUid())if(uid !in old)restoreMedia(requireNotNull(store.get(id)))
-            backup.reimbursement?.let { ReimbursementStore(store.reimbursementContext,store).restoreMetadata(it,originalFiles,createdOriginals) }
-            ReimbursementStore.validateStoredRelationships(db)
-            db.setTransactionSuccessful();successful=true;count
+            db.setTransactionSuccessful();count
         } catch(error:Throwable) {
             // ScreenshotStore uses a separate database. Release all imported owners while
             // the uncommitted history rows still identify them, before rolling back the batch.
             store.activeRecordIdsByUid().filterKeys { it !in old }.values.forEach(store::releaseRestoredMedia)
             throw error
         } finally {
-            var ended=false
-            try { db.endTransaction();ended=true } finally {
-                if(!successful || !ended) createdOriginals.forEach { check(!it.exists() || it.delete()) { "无法清理本次恢复的临时原件" } }
-            }
+            db.endTransaction()
         }
     }
 
@@ -144,7 +134,7 @@ object LedgerBackup {
             put("occurredAt", r.bill.occurredAt); put("transactionId", r.bill.transactionId ?: JSONObject.NULL)
             put("reliable", r.bill.reliable); put("timeExplicit", r.bill.timeExplicit)
             put("state", r.state.name); put("reason", r.reason)
-            put("note", r.note);put("tags",JSONArray(BillTags.encode(r.tags)));put("requiresReimbursement",r.requiresReimbursement)
+            put("note", r.note);put("tags",JSONArray(BillTags.encode(r.tags)))
             put("identities",JSONArray(TransactionIdentities.encode(r.identities)))
             put("accountUid",r.accountUid ?: JSONObject.NULL);put("accountEffect",r.accountEffect)
             r.bill.refund?.let { refund -> put("refund",JSONObject().put("provider",refund.provider)
@@ -239,12 +229,11 @@ object LedgerBackup {
             if(refund!=null)require(direction==Direction.EXPENSE && (state!=RecordState.POSTED || amount==refund.originalAmountCents-refund.refundedCents)) { "退款净额不一致" }
             require(state != RecordState.POSTED || amount != null && direction != null) { "已入账记录缺少金额或收支类型" }
             val tags=if(version>=4)BillTags.decode(obj.getJSONArray("tags").toString()) else emptyList()
-            val reimbursement=if(version>=5)bool("requiresReimbursement") else BillTags.LEGACY_REIMBURSEMENT in tags
             LedgerRecord(uid = uid,
                 capture = Capture(Source.valueOf(text("source")), text("origin"), text("text", 32_768), positiveTime("receivedAt")),
                 bill = ParsedBill(amount, direction, text("merchant"), text("category"), positiveTime("occurredAt"),
                     if (obj.isNull("transactionId")) null else text("transactionId"), bool("reliable"), text("reason"), bool("timeExplicit"),refund),
-                state = state, reason = text("reason"), note = text("note", 500), tags=tags-BillTags.LEGACY_REIMBURSEMENT,requiresReimbursement=reimbursement,
+                state = state, reason = text("reason"), note = text("note", 500), tags=tags-BillTags.LEGACY_REIMBURSEMENT,
                 identities=obj.optJSONArray("identities")?.let { TransactionIdentities.decode(it.toString()) } ?: emptyList(),
                 accountUid=if(version>=6 && !obj.isNull("accountUid"))text("accountUid",36) else null,
                 accountEffect=if(version>=6)integer("accountEffect").also { require(it in -Money.MAX_CENTS..Money.MAX_CENTS) } else 0)
@@ -356,12 +345,11 @@ object LedgerBackup {
                 }
             }
         }
-        val reimbursement=if(root.has("reimbursement"))ReimbursementStore.validateBackup(root.getJSONObject("reimbursement"),records) else null
         val legacy = if(root.has("legacyLedgerSource")) {
             val encoded = root.get("legacyLedgerSource") as? String ?: throw IllegalArgumentException("旧账本原件格式错误")
             require(encoded.length <= (LegacyFormat.MAX_BYTES + 2) / 3 * 4) { "旧账本原件过大" }
             java.util.Base64.getDecoder().decode(encoded).also { LegacyLedgerImport.read(it.inputStream()) }
         } else null
-        return ValidatedBackup(records, channels, accounts, categories,histories,reimbursement,defaultAccountUid,channelDefaultAccounts,transfers,legacy)
+        return ValidatedBackup(records, channels, accounts, categories,histories,defaultAccountUid,channelDefaultAccounts,transfers,legacy)
     }
 }

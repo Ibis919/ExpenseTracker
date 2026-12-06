@@ -37,7 +37,7 @@ const RecordExperience=(()=>{
  function render(){
   init();if(!draft)return;const editor=$('import'),active=!!draft.id;
   editor.classList.toggle('reference-record',active);editor.classList.toggle('income-record',active&&$('direction').dataset.value==='INCOME');$('record-panel').classList.toggle('reference-record-panel',active);$('record-shade').classList.toggle('reference-record-shade',active);
-  if(!active){restoreSupplement();placements.forEach(p=>p.home.after(p.node));editor.querySelectorAll('.record-value-shell').forEach(shell=>shell.replaceWith(shell.querySelector('input')));const back=editor.querySelector('.page-title .back');if(back._recordOriginalHTML!=null)back.innerHTML=back._recordOriginalHTML;const note=editor.querySelector('.note-row');note.querySelector('svg')?.remove();if(note._recordOriginalIcon&&!note.querySelector('i'))note.insertAdjacentHTML('afterbegin',note._recordOriginalIcon);const reimbursement=editor.querySelector('#bill-reimbursement-editor>span');if(reimbursement._recordOriginalHTML!=null)reimbursement.innerHTML=reimbursement._recordOriginalHTML;editor.querySelector('.merchant-row').style.removeProperty('max-width');$('note').placeholder='添加备注（可选）';['record-fields','record-attachment','record-supplement','record-close'].forEach(id=>{if($(id))$(id).hidden=true});return}
+  if(!active){restoreSupplement();placements.forEach(p=>p.home.after(p.node));editor.querySelectorAll('.record-value-shell').forEach(shell=>shell.replaceWith(shell.querySelector('input')));const back=editor.querySelector('.page-title .back');if(back._recordOriginalHTML!=null)back.innerHTML=back._recordOriginalHTML;const note=editor.querySelector('.note-row');note.querySelector('svg')?.remove();if(note._recordOriginalIcon&&!note.querySelector('i'))note.insertAdjacentHTML('afterbegin',note._recordOriginalIcon);editor.querySelector('.merchant-row').style.removeProperty('max-width');$('note').placeholder='添加备注（可选）';['record-fields','record-attachment','record-supplement','record-close'].forEach(id=>{if($(id))$(id).hidden=true});return}
   placements.forEach(p=>p.target.append(p.node));['record-fields','record-attachment','record-close'].forEach(id=>{if($(id))$(id).hidden=false});
   if(!$('record-close')){const close=document.createElement('button');close.type='button';close.id='record-close';close.setAttribute('aria-label','关闭账单详情');close.innerHTML=line('close');close.onclick=()=>cancelEditor();editor.querySelector('.page-title').append(close)}
   const back=editor.querySelector('.page-title .back');if(back._recordOriginalHTML==null)back._recordOriginalHTML=back.innerHTML;back.innerHTML=line('back');
@@ -47,11 +47,9 @@ const RecordExperience=(()=>{
    const category=document.createElement('div');category.className='reference-field';category.innerHTML=`<span>${line('bolt')}分类</span>`;move($('category'),category);
    const time=document.createElement('div');time.className='reference-field';time.innerHTML=`<span>${line('clock')}交易时间</span>`;move($('time-label'),time);move($('occurred-at'),time);
    const note=document.querySelector('#import .note-row');
-   const reimbursement=$('bill-reimbursement-editor');
-   fields.append(account,category,time);move(reimbursement,fields);move(note,fields);
+   fields.append(account,category,time);move(note,fields);
    document.querySelector('#import .confirm-card').after(fields);
    $('record-account').onclick=()=>AccountExperience.choose($('direction').dataset.value==='INCOME'?'选择存入账户':'选择支出账户',draft.accountUid,uid=>{draft.accountUid=uid;draft.accountSelectionSpecified=true;render();remember()});
-   const toggle=document.createElement('button');toggle.id='record-reimbursement-switch';toggle.type='button';toggle.className='reference-switch';toggle.setAttribute('role','switch');toggle.setAttribute('aria-label','标记为待报销');toggle.onclick=()=>{const yes=$('reimbursement-yes').getAttribute('aria-pressed')!=='true';document.querySelectorAll('#bill-reimbursement-editor [data-reimbursement]').forEach(b=>b.setAttribute('aria-pressed',String((b.dataset.reimbursement==='true')===yes)));render();remember()};reimbursement.append(toggle);
    const advanced=document.createElement('details');advanced.id='record-supplement';advanced.hidden=true;advanced.innerHTML='<summary>标签与更多信息</summary>';
    [$('bill-labels-editor'),$('review-reason'),$('refund-match'),$('original-message'),editor.querySelector('.editor-tools')].forEach(node=>move(node,advanced));
    fields.after(advanced);
@@ -66,8 +64,6 @@ const RecordExperience=(()=>{
   $('record-account').innerHTML='<span class="record-select-surface">'+symbol+`<span class="record-select-value">${escapeText(accountLabel(draft.accountUid))}${isDefault?' (默认)':''}</span>`+line('down')+'</span>';$('record-account').disabled=working;
   const categoryValue=$('category').textContent,categoryIcon=iconForCategory(categoryValue);$('category').innerHTML='<span class="record-select-surface">'+(categoryIcon?icon(categoryIcon):line('bolt'))+`<span class="record-select-value">${escapeText(categoryValue)}</span>`+line('down')+'</span>';
   $('record-account-label').textContent=income?'存入账户':'支出账户';
-  $('record-reimbursement-switch').setAttribute('aria-checked',$('reimbursement-yes').getAttribute('aria-pressed'));$('record-reimbursement-switch').disabled=working;
-  const reimbursementLabel=document.querySelector('#bill-reimbursement-editor>span');if(reimbursementLabel._recordOriginalHTML==null)reimbursementLabel._recordOriginalHTML=reimbursementLabel.innerHTML;reimbursementLabel.innerHTML=line('receipt')+'标记为待报销';
   const note=editor.querySelector('.note-row');if(!note.querySelector('svg')){note._recordOriginalIcon=note.querySelector('i')?.outerHTML;note.querySelector('i')?.remove();note.insertAdjacentHTML('afterbegin',line('bubble'))}$('note').placeholder='添加备注信息...';
   $('record-original').querySelector('span').textContent=(draft.history||[]).some(h=>h.hasScreenshot)||previewUrl?'原始付款截图（已智能识别）· 点击查看大图':'原始付款截图未保存';
   editor.querySelector('.card-heading .pending').textContent=draft.state==='POSTED'?(draft.source==='MANUAL'?'已入账':'已自动入账 ✓'):'待确认';

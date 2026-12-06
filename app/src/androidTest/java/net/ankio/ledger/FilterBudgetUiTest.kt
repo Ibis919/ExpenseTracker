@@ -28,7 +28,7 @@ class FilterBudgetUiTest {
     private fun capture(name:String){
         if(InstrumentationRegistry.getArguments().getString("evidence")!="true")return
         val ui=captureProbe!!
-        val point=org.json.JSONObject(ui.text("JSON.stringify((()=>{const menu=document.querySelector('.stats-reimbursement[open] .stats-reimbursement-options'),e=menu||document.querySelector('#sheet[open] #sheet-title')||document.querySelector('.screen.mobile-active h1');const r=e.getBoundingClientRect();return {x:(r.x+r.width/2)*devicePixelRatio,y:(menu?r.y+2:r.y+r.height/2)*devicePixelRatio}})())"))
+        val point=org.json.JSONObject(ui.text("JSON.stringify((()=>{const e=document.querySelector('#sheet[open] #sheet-title')||document.querySelector('.screen.mobile-active h1');const r=e.getBoundingClientRect();return {x:(r.x+r.width/2)*devicePixelRatio,y:(r.y+r.height/2)*devicePixelRatio}})())"))
         val offset=IntArray(2)
         instrument.runOnMainSync {androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).filterIsInstance<MainActivity>().single().webView.getLocationOnScreen(offset)}
         instrument.uiAutomation.executeShellCommand("input tap ${point.getInt("x")+offset[0]} ${point.getInt("y")+offset[1]}").close()
@@ -45,7 +45,7 @@ class FilterBudgetUiTest {
         try {ActivityScenario.launch(MainActivity::class.java).use {scenario ->
             val ui=WebUiProbe(scenario);captureProbe=ui;ui.ready();ui.run("go('settings');BillReportUI.open();document.querySelector('#report-filters').click()")
             assertEquals("true",ui.value("!document.querySelector('.report-picker-layer')&&!document.querySelector('#report-form').inert&&!document.querySelector('#report-filters-apply')"))
-            assertEquals("4",ui.value("document.querySelectorAll('[data-filter-group]').length"));capture("report-category-open")
+            assertEquals("3",ui.value("document.querySelectorAll('[data-filter-group]').length"));capture("report-category-open")
             ui.run("document.querySelector('[data-filter-key=category][data-filter-value=交通]').click()")
             assertEquals("交通",ui.text("BillReportUI.state().criteria.category"));assertEquals("true",ui.value("document.querySelector('#report-filter-panel').hidden"))
             ui.run("document.querySelector('#report-filters').click();document.querySelector('[data-filter-group=tags]').click();document.querySelector('[data-report-tag=差旅]').click();BillReportUI.back()")
@@ -60,27 +60,17 @@ class FilterBudgetUiTest {
             assertEquals("true",ui.value("document.activeElement===document.querySelector('#report-filters')"))
         }}finally{app.store.delete(row.id);app.changed()}
     }
-    @Test fun statisticsDropdownKeepsTheSameFilteredTotalsAndDismissesOutside(){
+    @Test fun statisticsTotalsFollowTheSelectedDirection(){
         guard();val first=record(20000);val second=record(15000)
-        app.store.setRequiresReimbursement(first.id,first.uid,true);app.changed()
         try {ActivityScenario.launch(MainActivity::class.java).use {scenario ->
-            val ui=WebUiProbe(scenario);captureProbe=ui;ui.ready();ui.run("go('stats');document.querySelector('#stats-reimbursement summary').click()")
-            ui.await("document.querySelector('#stats-reimbursement').open");capture("stats-dropdown")
-            instrument.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-            ui.await("!document.querySelector('#stats-reimbursement').open")
-            assertEquals("stats",ui.text("page"))
-            assertEquals("true",ui.value("document.activeElement===document.querySelector('#stats-reimbursement summary')"))
-            instrument.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-            ui.await("page==='ledger'")
-            ui.run("go('stats');document.querySelector('#stats-reimbursement summary').click()")
-            ui.run("document.querySelector('#stats-reimbursement [data-reimbursement=required]').click()")
-            assertEquals("需要报销",ui.text("document.querySelector('#stats-reimbursement-value').textContent"))
-            assertEquals("false",ui.value("document.querySelector('#stats-reimbursement').open"))
-            assertTrue(ui.text("document.querySelector('#analysis-total').textContent").contains("200.00"))
-            capture("stats-reimbursement")
-            ui.run("document.querySelector('#stats-reimbursement summary').click();document.querySelector('#stats-type [data-type=income]').click()")
-            assertEquals("false",ui.value("document.querySelector('#stats-reimbursement').open"))
+            val ui=WebUiProbe(scenario);captureProbe=ui;ui.ready();ui.run("go('stats')")
+            assertTrue(ui.text("document.querySelector('#analysis-total').textContent").contains("150.00"))
+            capture("stats-expense")
+            ui.run("document.querySelector('#stats-type [data-type=income]').click()")
             assertTrue(ui.text("document.querySelector('#analysis-total').textContent").contains("0.00"))
+            ui.run("document.querySelector('#stats-type [data-type=all]').click()")
+            assertTrue(ui.text("document.querySelector('#analysis-total').textContent").contains("150.00"))
+            assertEquals("true",ui.value("document.querySelector('#stats-type [data-type=all]').getAttribute('aria-pressed')==='true'"))
         }} finally {app.store.delete(first.id);app.store.delete(second.id);app.changed()}
     }
     @Test fun budgetKeepsUnsetLabelAndRolloverOnOneLineAndAnimatesUnseenSpendingOnReturn(){

@@ -134,12 +134,11 @@ object LedgerCsvImport {
         }
         val explicit=field("时间来源").also { require(it in setOf("交易时间","识别时间")) { "时间来源无效" } }=="交易时间"
         val tags=f["标签"]?.let(BillTags::decode) ?: emptyList()
-        val reimbursement=f["需要报销"]?.let { require(it in listOf("是","否")) { "需要报销须为是或否" };it=="是" }
-            ?: (BillTags.LEGACY_REIMBURSEMENT in tags)
+        // Older exports carried a 需要报销 column; it stays accepted and ignored.
         return LedgerRecord(uid=uid,capture=Capture(source,field("来源应用"),"",date(field("录入时间"))),
             bill=ParsedBill(amount,direction,field("商户").ifBlank { "未命名商户" },field("分类").ifBlank { "其他" },
                 date(field("时间")),field("交易订单号",160).ifBlank { null },true,"",explicit,refund),
-            state=RecordState.POSTED,note=field("备注",500),tags=tags-BillTags.LEGACY_REIMBURSEMENT,requiresReimbursement=reimbursement)
+            state=RecordState.POSTED,note=field("备注",500),tags=tags-BillTags.LEGACY_REIMBURSEMENT)
     }
 
     private fun qianjiRecord(f:Map<String,String>,uid:String):LedgerRecord {

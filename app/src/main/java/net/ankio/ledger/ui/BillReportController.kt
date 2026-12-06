@@ -12,7 +12,6 @@ import net.ankio.ledger.data.BillReport
 import net.ankio.ledger.data.BillReports
 import net.ankio.ledger.data.ReportPaper
 import net.ankio.ledger.data.ReportWorkbook
-import net.ankio.ledger.data.ReportEvidence
 import net.ankio.ledger.ledger
 import org.json.JSONObject
 import java.io.File
@@ -43,14 +42,9 @@ internal class BillReportController(private val activity:MainActivity) {
                     val criteria=BillReport.Criteria.read(JSONObject(json))
                     synchronized(activity.ledger.store) {BillReports(activity.ledger.store).generate(criteria).also { result ->
                         val file=file(result.token);val temporary=File(directory,"${result.token}.tmp")
-                        val evidence=evidenceDirectory(result.token)
-                        ReportEvidence.freeze(activity.ledger.store,net.ankio.ledger.data.ReimbursementStore(activity,activity.ledger.store),result,evidence)
                         try {
                             GZIPOutputStream(temporary.outputStream()).bufferedWriter(Charsets.UTF_8).use { it.write(result.encode()) }
                             check(temporary.renameTo(file)) { "汇总保存失败，请重试" }
-                        } catch(error:Throwable) {
-                            evidence.listFiles()?.forEach { it.delete() };evidence.delete()
-                            throw error
                         } finally { temporary.delete() }
                     }}
                 }
@@ -73,7 +67,6 @@ internal class BillReportController(private val activity:MainActivity) {
         return GZIPInputStream(file.inputStream()).bufferedReader(Charsets.UTF_8).use { BillReport.decode(it.readText()) }
             .also { require(it.token==token);current=it }
     }
-    private fun evidenceDirectory(token:String):File {file(token);return File(directory,"$token-evidence")}
     fun export(token:String,format:String) {
         if(exporting)return
         if(format !in FORMATS || !runCatching { file(token).isFile }.getOrDefault(false)) {
@@ -85,21 +78,19 @@ internal class BillReportController(private val activity:MainActivity) {
             try {
                 withContext(Dispatchers.IO) {
                     val report=load(token)
-                    val extension=if(format=="pdf")"zip"else format
-                    val evidence=ReportEvidence(evidenceDirectory(token))
-                    val temp=File.createTempFile("bill-report-export-",".$extension",activity.cacheDir)
+                    val temp=File.createTempFile("bill-report-export-",".$format",activity.cacheDir)
                     try {
                         temp.outputStream().buffered().use { out -> when(format) {
                             "png"->ReportPaper(report).writePng(out)
-                            "pdf"->evidence.writePdfBundle(report,out)
-                            "xlsx"->ReportWorkbook.write(report,out,evidence::screenshot,evidence.recordAttachmentIds,evidence)
+                            "pdf"->ReportPaper(report).writePdf(out)
+                            "xlsx"->ReportWorkbook.write(report,out)
                             else->error("导出格式无效")
                         } }
-                        LocalExportFile.publish(activity,temp,"ExpenseTracker-账单汇总-${report.criteria.from}-${report.criteria.through}-${report.token.take(8)}.$extension",FORMATS.getValue(format),format=="png")
+                        LocalExportFile.publish(activity,temp,"ExpenseTracker-账单汇总-${report.criteria.from}-${report.criteria.through}-${report.token.take(8)}.$format",FORMATS.getValue(format),format=="png")
                     } finally { temp.delete() }
                 }
                 val destination=if(format=="png")"相册/ExpenseTracker" else "下载/ExpenseTracker"
-                emit("reportExport",JSONObject().put("ok",true).put("busy",false).put("message","${if(format=="pdf")"PDF 与图片材料包 ZIP"else format.uppercase()} 已保存到$destination"))
+                emit("reportExport",JSONObject().put("ok",true).put("busy",false).put("message","${format.uppercase()} 已保存到$destination"))
             } catch(cancelled:CancellationException) { throw cancelled }
             catch(error:Exception) { emit("reportExport",failure(error.message?:"保存失败，请检查可用空间后重试").put("busy",false)) }
             finally { exporting=false }
@@ -108,6 +99,6 @@ internal class BillReportController(private val activity:MainActivity) {
     private fun failure(message:String)=JSONObject().put("ok",false).put("error",message)
     private fun emit(type:String,json:JSONObject)=activity.dispatch(type,json.toString())
     companion object {
-        private val FORMATS=mapOf("png" to "image/png","pdf" to "application/zip","xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        private val FORMATS=mapOf("png" to "image/png","pdf" to "application/pdf","xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     }
 }

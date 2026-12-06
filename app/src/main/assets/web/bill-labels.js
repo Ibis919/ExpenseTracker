@@ -25,7 +25,7 @@ const BillLabels=(()=>{
   draw();
   document.getElementById('new-label-form').onsubmit=event=>{
    event.preventDefault();const input=document.getElementById('new-label'),tag=input.value.trim(),error=document.getElementById('label-error');
-   if(tag==='报销'){error.textContent='报销已是独立属性，请在账单详情里设置';input.focus();return}
+   if(tag==='报销'){error.textContent='该标签已停用，请换一个名称';input.focus();return}
    if(!tag||tag.length>24||/[\x00-\x1f\x7f-\x9f]/.test(tag)){error.textContent='请输入 1–24 字的标签，不含换行或特殊控制字符';input.focus();return}
    if(selected.size===10&&!selected.has(tag)){error.textContent='每笔最多选择 10 个标签';return}
    if(!options.includes(tag))options.push(tag);selected.add(tag);input.value='';error.textContent='';draw();

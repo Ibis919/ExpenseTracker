@@ -13,8 +13,7 @@ class AccountDetailReadView(private val store:LedgerStore) {
         val window=LedgerReadView(store).window(month)
         val scope="r.account_uid=? AND r.occurred_at>=? AND r.occurred_at<? AND r.state='POSTED' AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)"
         val scopeArgs=arrayOf(accountUid,window.start.toString(),window.end.toString())
-        // Same repayment allocation semantics as the ordinary ledger summary.
-        val statistical=ReimbursementStore.statisticalAmountSql()
+        val statistical="COALESCE(r.amount,0)"
         var expense=0L;var income=0L
         db.rawQuery("SELECT r.direction,COALESCE(SUM($statistical),0) FROM records r WHERE $scope GROUP BY r.direction",scopeArgs).use { c ->
             while(c.moveToNext())if(c.getString(0)=="EXPENSE")expense=c.getLong(1) else income=c.getLong(1)
@@ -23,7 +22,7 @@ class AccountDetailReadView(private val store:LedgerStore) {
         if(filter!="transfer") {
             val direction=when(filter) { "expense"->" AND r.direction='EXPENSE'";"income"->" AND r.direction='INCOME'";else->"" }
             parts+="""SELECT 'record' AS kind,r.id AS id,r.uid AS uid,r.occurred_at AS occurred_at,r.direction AS direction,
-                r.amount AS amount,r.merchant AS merchant,r.category AS category,r.requires_reimbursement AS reimbursement,
+                r.amount AS amount,r.merchant AS merchant,r.category AS category,
                 CASE WHEN a.image IS NULL THEN 0 ELSE 1 END AS has_icon,r.note AS note,
                 NULL AS from_uid,NULL AS to_uid,NULL AS from_name,NULL AS to_name,$statistical AS statistical_amount
                 FROM records r LEFT JOIN merchant_icons i ON i.record_id=r.id
@@ -33,7 +32,7 @@ class AccountDetailReadView(private val store:LedgerStore) {
         if(filter in setOf("all","transfer")) {
             parts+="""SELECT 'transfer' AS kind,NULL AS id,t.uid AS uid,t.occurred_at AS occurred_at,
                 CASE WHEN t.from_uid=? THEN 'OUT' ELSE 'IN' END AS direction,t.amount AS amount,
-                '' AS merchant,'转账' AS category,0 AS reimbursement,0 AS has_icon,t.note AS note,
+                '' AS merchant,'转账' AS category,0 AS has_icon,t.note AS note,
                 t.from_uid,t.to_uid,f.name AS from_name,a.name AS to_name,0 AS statistical_amount
                 FROM account_transfers t JOIN accounts f ON f.uid=t.from_uid JOIN accounts a ON a.uid=t.to_uid
                 WHERE (t.from_uid=? OR t.to_uid=?) AND t.occurred_at>=? AND t.occurred_at<?"""
@@ -44,10 +43,10 @@ class AccountDetailReadView(private val store:LedgerStore) {
             while(c.moveToNext())rows.put(JSONObject().apply {
                 put("kind",c.getString(0));put("id",if(c.isNull(1))JSONObject.NULL else c.getLong(1));put("uid",c.getString(2))
                 put("occurredAt",c.getLong(3));put("direction",c.getString(4));put("amountCents",c.getLong(5))
-                put("merchant",c.getString(6));put("category",c.getString(7));put("requiresReimbursement",c.getInt(8)==1)
-                put("hasMerchantIcon",c.getInt(9)==1);put("note",c.getString(10));put("statisticalAmountCents",c.getLong(15))
+                put("merchant",c.getString(6));put("category",c.getString(7))
+                put("hasMerchantIcon",c.getInt(8)==1);put("note",c.getString(9));put("statisticalAmountCents",c.getLong(14))
                 if(c.getString(0)=="transfer") {
-                    put("fromUid",c.getString(11));put("toUid",c.getString(12));put("fromName",c.getString(13));put("toName",c.getString(14))
+                    put("fromUid",c.getString(10));put("toUid",c.getString(11));put("fromName",c.getString(12));put("toName",c.getString(13))
                 }
             })
         }

@@ -22,7 +22,6 @@ data class LedgerRecord(
     val note: String = "",
     val identities: List<TransactionIdentity> = emptyList(),
     val tags: List<String> = emptyList(),
-    val requiresReimbursement: Boolean = false,
     val accountUid: String? = null,
     val accountEffect: Long = 0,
 ) {
@@ -40,8 +39,6 @@ sealed class IngestResult {
 data class DeletedRecord(val id:Long,val expiresAt:Long)
 
 class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 15) {
-    internal val reimbursementContext: Context = context.applicationContext
-    internal val reimbursementDirectory = java.io.File(context.filesDir, "reimbursement-originals/" + UUID.nameUUIDFromBytes(name.toByteArray()).toString())
     private fun imageOwner(id: Long) = "ledger:$name:$id"
     private fun historyOwner(id: Long, sequence: Int) = if (sequence == 1) imageOwner(id) else "ledger:$name:$id:history:$sequence"
     override fun onOpen(db:SQLiteDatabase) {
@@ -91,7 +88,6 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         createRefunds(db)
         db.execSQL("ALTER TABLE capture_history ADD COLUMN frame_hash TEXT")
         createIdentitiesAndUndo(db)
-        ReimbursementStore.createSchema(db)
         AccountPostings.create(db)
         AccountTransfers.createSchema(db)
     }
@@ -111,20 +107,10 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
 
     private fun upgradeLegacy(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
         check(oldVersion in 1..12 && newVersion == 13) { "Unsupported database migration $oldVersion → $newVersion" }
-        ReimbursementStore.createSchema(db)
         if (oldVersion >= 10) return
         db.execSQL("ALTER TABLE records ADD COLUMN requires_reimbursement INTEGER NOT NULL DEFAULT 0 CHECK(requires_reimbursement IN (0,1))")
-        if(oldVersion==9) {
-            // Exact label migration in SQLiteOpenHelper's transaction; financial fields never change.
-            val marked=BillTags.toStorage(listOf("报销"))
-            db.execSQL("UPDATE records SET requires_reimbursement=1 WHERE instr(tags,?)>0",arrayOf(marked))
-            db.rawQuery("SELECT id,tags FROM records WHERE requires_reimbursement=1",null).use { c ->
-                while(c.moveToNext())db.update("records",ContentValues().apply {
-                    put("tags",BillTags.toStorage(BillTags.fromStorage(c.getString(1))-"报销"))
-                },"id=?",arrayOf(c.getLong(0).toString()))
-            }
-            return
-        }
+        // v9 already carries `tags`; only the retired reimbursement flag is added above.
+        if (oldVersion == 9) return
         // Add metadata before legacy readers run; v8 requires no identity/history rebuild.
         db.execSQL("ALTER TABLE records ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
         if(oldVersion==8)return
@@ -611,7 +597,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     @Synchronized
     fun saveEdited(record: LedgerRecord, selectedAccountUid:String?=null, accountSelectionSpecified:Boolean=false): LedgerRecord {
         BillTags.validate(record.tags)
-        require(BillTags.LEGACY_REIMBURSEMENT !in record.tags) { "请使用是否报销属性，不要创建报销标签" }
+        require(BillTags.LEGACY_REIMBURSEMENT !in record.tags) { "报销标签已停用，请删除该标签后保存" }
         val amount = record.bill.amountCents
         val previous=record.id.takeIf { it!=0L }?.let(::get)
         require(previous == null || previous.uid == record.uid) { "账单标识不能修改" }
@@ -646,7 +632,6 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             db.delete("merchant_icons", "record_id = ?", arrayOf(id.toString()))
             linkMerchantIcon(db, id, posted.bill.merchant, null)
             pruneIcon(db, previousKey)
-            ReimbursementStore.validateStoredRelationships(db)
             db.setTransactionSuccessful()
             return requireNotNull(get(id))
         } finally { db.endTransaction() }
@@ -655,21 +640,12 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     /** Tag changes preserve category, financial fields and any other bill tags. */
     @Synchronized fun setTag(id:Long,uid:String,tag:String,enabled:Boolean):LedgerRecord {
         BillTags.validate(listOf(tag))
-        require(tag!=BillTags.LEGACY_REIMBURSEMENT) { "请使用是否报销属性" }
+        require(tag!=BillTags.LEGACY_REIMBURSEMENT) { "报销标签已停用，请删除该标签后保存" }
         val record=requireNotNull(get(id)) { "账单已不存在" }
         require(record.uid==uid && record.state==RecordState.POSTED) { "账单已变更，请重新打开" }
         val tags=if(enabled)(record.tags+tag).distinct() else record.tags-tag
         check(writableDatabase.update("records",ContentValues().apply { put("tags",BillTags.toStorage(tags)) },
             "id=? AND uid=?",arrayOf(id.toString(),uid))==1)
-        return requireNotNull(get(id))
-    }
-
-    /** Independent metadata: category, amounts, refund history and custom labels stay unchanged. */
-    @Synchronized fun setRequiresReimbursement(id:Long,uid:String,enabled:Boolean):LedgerRecord {
-        val record=requireNotNull(get(id)) { "账单已不存在" }
-        require(record.uid==uid && record.state==RecordState.POSTED) { "账单已变更，请重新打开" }
-        check(writableDatabase.update("records",ContentValues().apply { put("requires_reimbursement",if(enabled)1 else 0) },
-            "id=? AND uid=? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=records.id)",arrayOf(id.toString(),uid))==1)
         return requireNotNull(get(id))
     }
 
@@ -1330,7 +1306,6 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                 category.validate()
                 db.insertWithOnConflict("custom_categories", null, categoryValues(category), SQLiteDatabase.CONFLICT_IGNORE)
             }
-            ReimbursementStore.validateStoredRelationships(db)
             db.setTransactionSuccessful()
             return imported
         } finally { db.endTransaction() }
@@ -1370,7 +1345,6 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         put("reliable", if (r.bill.reliable) 1 else 0); put("time_explicit", if (r.bill.timeExplicit) 1 else 0)
         put("state", r.state.name); put("reason", r.reason); put("duplicate_id", r.duplicateId)
         put("note", r.note);put("tags",BillTags.toStorage(r.tags))
-        put("requires_reimbursement",if(r.requiresReimbursement)1 else 0)
         put("account_uid",r.accountUid);put("account_effect",r.accountEffect)
         put("transaction_identities",TransactionIdentities.encode(identities(r)))
         put("refund_provider", r.bill.refund?.provider);put("refund_original", r.bill.refund?.originalAmountCents)
@@ -1389,6 +1363,6 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                 number("reliable") == 1L, text("reason"), number("time_explicit") == 1L,
                 optionalText("refund_provider")?.let { RefundInfo(it,number("refund_original"),number("refund_amount"),text("refund_mode"),optionalText("refund_id")) }),
             RecordState.valueOf(text("state")), text("reason"), optionalNumber("duplicate_id"), text("note"),
-            TransactionIdentities.decode(text("transaction_identities")),BillTags.fromStorage(text("tags")),number("requires_reimbursement")==1L,if(c.getColumnIndex("account_uid")>=0)optionalText("account_uid") else null,if(c.getColumnIndex("account_effect")>=0)number("account_effect") else 0)
+            TransactionIdentities.decode(text("transaction_identities")),BillTags.fromStorage(text("tags")),if(c.getColumnIndex("account_uid")>=0)optionalText("account_uid") else null,if(c.getColumnIndex("account_effect")>=0)number("account_effect") else 0)
     }
 }

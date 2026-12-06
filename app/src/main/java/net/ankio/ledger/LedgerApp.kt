@@ -20,14 +20,13 @@ class LedgerApp : Application() {
         }
         // Snapshot only previous-process staging paths before a new UI/export can start.
         val staleStages=cacheDir.listFiles().orEmpty().filter { file ->
-            Regex("ledger-(archive|export)-[0-9-]+\\.tmp|bill-report-export-[0-9-]+\\.(zip|xlsx|png)").matches(file.name)
+            Regex("ledger-(archive|export)-[0-9-]+\\.tmp|bill-report-export-[0-9-]+\\.(zip|pdf|xlsx|png)").matches(file.name)
         }
         scope.launch {
             staleStages.forEach { path ->
                 if(path.isDirectory && path.name.startsWith("ledger-archive-")) path.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
                 path.delete()
             }
-            ReportEvidence.clearLegacyScreenshots(cacheDir)
             // Recover legacy frame digests before the first cleanup can delete old image references.
             taskRecovery.await()
             // No exact alarm: suspended processes also catch up on activity resume.

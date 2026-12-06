@@ -6,7 +6,7 @@ import java.math.BigDecimal
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/** Small native OOXML writer shared by report and reimbursement exports. No formulas from user text. */
+/** Small native OOXML writer shared by report exports. No formulas from user text. */
 internal object CenteredWorkbook {
     data class Cell(val text:String,val numeric:Boolean=false,val money:Boolean=false)
     data class Picture(val row:Int,val column:Int,val width:Int,val height:Int,val png:()->ByteArray?)

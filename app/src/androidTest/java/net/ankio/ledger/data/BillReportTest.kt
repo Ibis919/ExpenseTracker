@@ -43,27 +43,23 @@ class BillReportTest {
             assertEquals(209,any.rows.size);assertEquals(any.expense,copy.expense)
         } finally {store.close();context.deleteDatabase(name)}
     }
-    @Test fun reimbursementAndCategoryAreIndependentSnapshotConditions() {
-        val name="report-reimbursement-${System.nanoTime()}.db";val store=LedgerStore(context,name)
+    @Test fun categoryAndTagFiltersStayIndependentOfTheFrozenSnapshot() {
+        val name="report-category-${System.nanoTime()}.db";val store=LedgerStore(context,name)
         try {
             val at=at("2026-11-01")
-            val required=store.saveEdited(row(at,listOf("差旅","项目A")).copy(requiresReimbursement=true))
+            val required=store.saveEdited(row(at,listOf("差旅","项目A")))
             store.saveEdited(row(at+1,listOf("差旅"),2300))
-            store.saveEdited(row(at+2,listOf("差旅"),3400).copy(bill=row(at+2,emptyList()).bill.copy(amountCents=3400,category="餐饮"),requiresReimbursement=true))
+            store.saveEdited(row(at+2,listOf("差旅"),3400).copy(bill=row(at+2,emptyList()).bill.copy(amountCents=3400,category="餐饮")))
             val reports=BillReports(store);val all=reports.generate(BillReport.Criteria("2026-11-01","2026-11-01"))
-            val criteria=all.criteria.copy(category="交通",reimbursement="required",tags=listOf("差旅"))
+            val criteria=all.criteria.copy(category="交通",tags=listOf("差旅"))
             val report=reports.generate(criteria)
             assertEquals(6900L,all.expense);assertEquals(3,all.rows.size)
             assertEquals(1200L,report.expense);assertEquals(listOf(required.uid),report.rows.map { it.uid })
-            assertTrue(report.rows.single().requiresReimbursement);assertEquals(listOf("差旅","项目A"),report.rows.single().tags)
+            assertEquals(listOf("差旅","项目A"),report.rows.single().tags)
             assertEquals("交通",report.categories.single().name);assertEquals(1,report.categories.single().count)
-            assertTrue(report.preview().getJSONArray("rows").getJSONObject(0).getBoolean("requiresReimbursement"))
-            assertEquals("required",report.preview().getJSONObject("criteria").getString("reimbursement"))
             assertEquals(report,BillReport.decode(report.encode()))
-            assertEquals(2300L,reports.generate(criteria.copy(reimbursement="notRequired")).expense)
-            store.setRequiresReimbursement(required.id,required.uid,false)
-            assertTrue(report.rows.single().requiresReimbursement);assertEquals(1200L,report.expense)
-            assertEquals(0,reports.generate(criteria).rows.size)
+            assertEquals(1,reports.generate(criteria.copy(tags=emptyList())).rows.size)
+            assertEquals(report,BillReport.decode(report.encode()))
         } finally {store.close();context.deleteDatabase(name)}
     }
     @Test fun localDateRangeHandlesDstAndValidatesBeforeQuery() {
@@ -81,7 +77,7 @@ class BillReportTest {
         } finally {TimeZone.setDefault(original);store.close();context.deleteDatabase(name)}
     }
     @Test fun filesContainFullSnapshotAndPngStripsAreContiguous() {
-        val rows=(1..85).map { BillReport.Row("uid-$it",at("2026-11-01")+it,"商户第 $it 笔","交通","EXPENSE",1234,listOf("差旅","项目A"),"备注：& < >\n第二行",it%2==0) }
+        val rows=(1..85).map { BillReport.Row("uid-$it",at("2026-11-01")+it,"商户第 $it 笔","交通","EXPENSE",1234,listOf("差旅","项目A"),"备注：& < >\n第二行") }
         val report=BillReport(java.util.UUID.randomUUID().toString(),System.currentTimeMillis(),BillReport.Criteria("2026-11-01","2026-11-01"),rows)
         val workbook=ByteArrayOutputStream();ReportWorkbook.write(report,workbook)
         val entries=mutableMapOf<String,String>()
@@ -89,11 +85,7 @@ class BillReportTest {
         assertTrue(entries.getValue("xl/worksheets/sheet2.xml").contains("商户第 85 笔"))
         assertEquals(86,Regex("<row(?: [^>]*)?>").findAll(entries.getValue("xl/worksheets/sheet2.xml")).count())
         assertTrue(entries.getValue("xl/worksheets/sheet1.xml").contains("1048.90"))
-        assertTrue(entries.getValue("xl/worksheets/sheet1.xml").contains("报销条件"))
-        assertTrue(entries.getValue("xl/worksheets/sheet2.xml").contains("需要报销"))
-        assertTrue(entries.getValue("xl/worksheets/sheet2.xml").contains("A1:J86"))
-        assertTrue(entries.getValue("xl/worksheets/sheet2.xml").contains("是"))
-        assertTrue(entries.getValue("xl/worksheets/sheet2.xml").contains("否"))
+        assertTrue(entries.getValue("xl/worksheets/sheet2.xml").contains("A1:H86"))
         val png=ByteArrayOutputStream();ReportPaper(report).writePng(png)
         val options=BitmapFactory.Options().apply {inJustDecodeBounds=true};BitmapFactory.decodeByteArray(png.toByteArray(),0,png.size(),options)
         assertEquals(1080,options.outWidth);assertTrue(options.outHeight>20_000)
@@ -111,7 +103,7 @@ class BillReportTest {
     }
     @Test fun pdfBillPaginationFixturesRenderOrdinaryAndOversizedRecords() {
         val rows=(1..4).map { BillReport.Row("pdf-$it",at("2026-11-01")+it*60_000,
-            "分页商户$it","交通","EXPENSE",it*100L,listOf("分页标签$it"),"分页备注$it",it%2==0) }
+            "分页商户$it","交通","EXPENSE",it*100L,listOf("分页标签$it"),"分页备注$it") }
         val report=BillReport(java.util.UUID.randomUUID().toString(),at("2026-11-01"),
             BillReport.Criteria("2026-11-01","2026-11-01"),rows)
         val oversized=report.copy(rows=listOf(rows.first().copy(merchant="超长账单商户",
@@ -146,14 +138,14 @@ class BillReportTest {
         val note=(1..70).joinToString("\n"){"备注${it.toString().padStart(2,'0')}：完整保留支付用途 🚌"}
         val uid="long-note-record"
         val report=BillReport(java.util.UUID.randomUUID().toString(),at("2026-11-01"),BillReport.Criteria("2026-11-01","2026-11-01"),
-            listOf(BillReport.Row(uid,at("2026-11-01"),"长备注商户","交通","EXPENSE",1234,listOf("差旅"),note,true)))
+            listOf(BillReport.Row(uid,at("2026-11-01"),"长备注商户","交通","EXPENSE",1234,listOf("差旅"),note)))
         val bytes=ByteArrayOutputStream().also {ReportWorkbook.write(report,it)}.toByteArray()
         val entries=mutableMapOf<String,ByteArray>()
         ZipInputStream(bytes.inputStream()).use {zip->while(true){val entry=zip.nextEntry?:break;entries[entry.name]=zip.readBytes()}}
         fun document(name:String)=javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(entries.getValue(name).inputStream())
         val bills=document("xl/worksheets/sheet2.xml")
         assertEquals(2,bills.getElementsByTagName("row").length)
-        assertEquals("A1:J2",(bills.getElementsByTagName("autoFilter").item(0) as org.w3c.dom.Element).getAttribute("ref"))
+        assertEquals("A1:H2",(bills.getElementsByTagName("autoFilter").item(0) as org.w3c.dom.Element).getAttribute("ref"))
         assertTrue(bills.documentElement.textContent.contains("完整内容见「长文本」L001"))
         assertEquals(1,Regex("<v>12.34</v>").findAll(entries.getValue("xl/worksheets/sheet2.xml").toString(Charsets.UTF_8)).count())
         val appendix=document("xl/worksheets/sheet3.xml");val rows=appendix.getElementsByTagName("row")

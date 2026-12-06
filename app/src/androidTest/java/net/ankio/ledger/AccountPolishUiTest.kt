@@ -96,13 +96,13 @@ class AccountPolishUiTest {
     }
 
     @Test fun incomeReadingAndDecimalEditingPreserveFactsAndExpenseControls()=fixture {app,_,income,expense ->
-        val seeded=app.store.saveEdited(income.copy(requiresReimbursement=true,tags=listOf("合成保留标签")))
+        val seeded=app.store.saveEdited(income.copy(tags=listOf("合成保留标签")))
         val priorHistory=app.store.captureHistory(income.id)
         ActivityScenario.launch(MainActivity::class.java).use {scenario ->
             val web=WebUiProbe(scenario);web.ready();web.run("openRecord(${income.id})")
             web.await("recordPanelOpen && !document.querySelector('.fluid-pending,.fluid-active')")
             assertEquals("3,000",web.text("document.querySelector('.record-amount-value .record-value').textContent"))
-            assertEquals("true",web.value("document.getElementById('import').classList.contains('income-record') && document.getElementById('record-attachment').hidden && getComputedStyle(document.getElementById('bill-reimbursement-editor')).display==='none'"))
+            assertEquals("true",web.value("document.getElementById('import').classList.contains('income-record') && document.getElementById('record-attachment').hidden"))
             web.run("document.getElementById('category').click()")
             assertEquals("true",web.value("document.getElementById('record-more-button').hidden"))
             web.run("closeSheet(false);document.getElementById('amount').value='54.10';document.getElementById('amount').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('note').value='合成保留备注';document.getElementById('note').dispatchEvent(new Event('input',{bubbles:true}))")
@@ -113,12 +113,11 @@ class AccountPolishUiTest {
             assertEquals(5410L,app.store.get(income.id)!!.bill.amountCents)
             assertEquals("合成保留备注",app.store.get(income.id)!!.note)
             assertEquals(seeded.uid,app.store.get(income.id)!!.uid)
-            assertTrue(app.store.get(income.id)!!.requiresReimbursement)
             assertEquals(listOf("合成保留标签"),app.store.get(income.id)!!.tags)
             assertEquals(priorHistory,app.store.captureHistory(income.id))
             web.run("openRecord(${expense.id})")
             web.await("recordPanelOpen && !document.querySelector('.fluid-pending,.fluid-active')")
-            assertEquals("true",web.value("!document.getElementById('record-attachment').hidden && getComputedStyle(document.getElementById('bill-reimbursement-editor')).display!=='none'"))
+            assertEquals("true",web.value("!document.getElementById('record-attachment').hidden && !document.getElementById('record-fields').hidden"))
             web.run("document.getElementById('category').click()")
             assertEquals("false",web.value("document.getElementById('record-more-button').hidden"))
             web.run("closeSheet(false);cancelEditor(true)")
@@ -214,7 +213,7 @@ class AccountPolishUiTest {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();SystemClock.sleep(250)
         val bitmap=InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()!!
         try {app.openFileOutput("polish-$name.png",0).use {bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}}finally {bitmap.recycle()}
-        val layout=web.text("JSON.stringify({width:innerWidth,height:innerHeight,elements:[...document.querySelectorAll('#account-preferences,#accounts .reference-account-row,#sheet,#sheet-title,.account-picker,.account-choice,.ui-scroll-track,.ui-scroll-thumb,#record-fields,#bill-reimbursement-editor,#record-attachment,#record-supplement,#manual .manual-amount,#manual-amount')].filter(e=>e.getBoundingClientRect().width).map(e=>({id:e.id,classes:e.className,text:e.textContent,rect:[e.getBoundingClientRect().x,e.getBoundingClientRect().y,e.getBoundingClientRect().width,e.getBoundingClientRect().height],scrollHeight:e.scrollHeight,clientHeight:e.clientHeight,scrollTop:e.scrollTop,outline:getComputedStyle(e).outlineStyle}))})")
+        val layout=web.text("JSON.stringify({width:innerWidth,height:innerHeight,elements:[...document.querySelectorAll('#account-preferences,#accounts .reference-account-row,#sheet,#sheet-title,.account-picker,.account-choice,.ui-scroll-track,.ui-scroll-thumb,#record-fields,#record-attachment,#record-supplement,#manual .manual-amount,#manual-amount')].filter(e=>e.getBoundingClientRect().width).map(e=>({id:e.id,classes:e.className,text:e.textContent,rect:[e.getBoundingClientRect().x,e.getBoundingClientRect().y,e.getBoundingClientRect().width,e.getBoundingClientRect().height],scrollHeight:e.scrollHeight,clientHeight:e.clientHeight,scrollTop:e.scrollTop,outline:getComputedStyle(e).outlineStyle}))})")
         app.openFileOutput("polish-$name-layout.json",0).use {it.write(layout.toByteArray())}
     }
 }

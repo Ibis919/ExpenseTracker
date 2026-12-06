@@ -470,7 +470,7 @@ class AccountsReferenceDataTest {
     @Test fun detailFiltersMonthPaginationAndTotalsReadFullNativeHistoryBeyondTwoHundred()=withStore { store,_ ->
         val a=account(store,"大量明细账户",100000)
         val b=account(store,"另一账户",included=false)
-        val records=(0 until 230).map { index -> bill(time=at+index,merchant="商户\"$index").copy(accountUid=a.uid,requiresReimbursement=index%2==0) }
+        val records=(0 until 230).map { index -> bill(time=at+index,merchant="商户\"$index").copy(accountUid=a.uid) }
         val older=bill(amount=700,time=LedgerReadView(store).window(month).start-1).copy(accountUid=a.uid)
         val review=bill(amount=800,time=at+500).copy(accountUid=a.uid,state=RecordState.REVIEW)
         val income=bill(amount=500,direction=Direction.INCOME,time=at+600).copy(accountUid=a.uid)
@@ -485,7 +485,7 @@ class AccountsReferenceDataTest {
             val rows=page.getJSONArray("rows")
             for(index in 0 until rows.length()) {
                 val row=rows.getJSONObject(index);assertTrue(seen.add(row.getString("kind")+row.getString("uid")));total++
-                assertTrue(row.has("hasMerchantIcon"));assertTrue(row.has("requiresReimbursement"))
+                assertTrue(row.has("hasMerchantIcon"));assertTrue(row.has("statisticalAmountCents"))
             }
             if(!page.getBoolean("hasMore")) { assertTrue(page.isNull("nextOffset"));break }
             offset=page.getInt("nextOffset")
@@ -504,26 +504,15 @@ class AccountsReferenceDataTest {
         reject { view.query(UUID.randomUUID().toString(),month) };reject { view.query(a.uid,"2026-13") }
     }
 
-    @Test fun accountDetailReimbursementTotalsMatchExistingLedgerStatisticalSemantics()=withStore { store,_ ->
+    @Test fun accountDetailTotalsUseTheRawRecordAmount()=withStore { store,_ ->
         val a=account(store,"历史报销账户")
-        val expense=store.saveEdited(bill(amount=1000).copy(requiresReimbursement=true),a.uid,true)
-        val income=store.saveEdited(bill(amount=1000,direction=Direction.INCOME,time=at+1),a.uid,true)
-        val reimbursements=ReimbursementStore(context,store)
-        val metadata=reimbursements.backupMetadata()
-        metadata.getJSONArray("expenses").put(JSONObject().put("recordUid",expense.uid).put("requestedCents",1000)
-            .put("purpose","历史差旅").put("differenceReason","").put("unitRequirements","").put("materialsReviewed",true))
-        val claimUid=UUID.randomUUID().toString()
-        metadata.getJSONArray("claims").put(JSONObject().put("uid",claimUid).put("title","历史单据").put("claimant","测试人").put("company","测试单位").put("reason","差旅")
-            .put("department","").put("project","").put("costCenter","").put("createdAt",at).put("submittedAt",at+1).put("workflowStatus","submitted"))
-        metadata.getJSONArray("items").put(JSONObject().put("recordUid",expense.uid).put("claimUid",claimUid))
-        metadata.getJSONArray("repayments").put(JSONObject().put("uid",UUID.randomUUID().toString()).put("claimUid",claimUid).put("sourceRecordUid",income.uid)
-            .put("amountCents",400).put("receivedAt",at+2).put("note","历史分摊"))
-        reimbursements.restoreMetadata(metadata,emptyMap(),mutableListOf())
+        store.saveEdited(bill(amount=1000),a.uid,true)
+        store.saveEdited(bill(amount=1000,direction=Direction.INCOME,time=at+1),a.uid,true)
         val detail=AccountDetailReadView(store).query(a.uid,month)
         val summary=LedgerReadView(store).summary(month).getJSONObject("totals")
-        assertEquals(1000L,detail.getLong("expenseCents"));assertEquals(600L,detail.getLong("incomeCents"))
+        assertEquals(1000L,detail.getLong("expenseCents"));assertEquals(1000L,detail.getLong("incomeCents"))
         assertEquals(summary.getLong("income"),detail.getLong("incomeCents"));assertEquals(summary.getLong("expense"),detail.getLong("expenseCents"))
         val incomeRow=AccountDetailReadView(store).query(a.uid,month,"income").getJSONArray("rows").getJSONObject(0)
-        assertEquals(1000L,incomeRow.getLong("amountCents"));assertEquals(600L,incomeRow.getLong("statisticalAmountCents"))
+        assertEquals(1000L,incomeRow.getLong("amountCents"));assertEquals(1000L,incomeRow.getLong("statisticalAmountCents"))
     }
 }
