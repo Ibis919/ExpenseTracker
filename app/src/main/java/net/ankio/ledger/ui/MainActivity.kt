@@ -608,10 +608,14 @@ class MainActivity : Activity() {
         val install = sheet.button("下载并安装",true).apply { visibility=View.GONE; isEnabled=false }
         sheet.content.addView(install,android.widget.LinearLayout.LayoutParams(-1,-2).apply { topMargin=sheet.dp(26) })
         sheet.action("关闭",true) { sheet.dismiss() }
-        fun offerInstall(file:java.io.File) {
+        fun offerInstall(file:java.io.File, targetVersion:String) {
+            if(!updater.isValidApk(file,targetVersion)) {
+                install.text="安装包版本不匹配，点此重新下载"; install.isEnabled=true
+                return
+            }
             if(updater.canInstall()) {
                 ledger.executionLog.event("update","install","launch",org.json.JSONObject().put("bytes",file.length()))
-                runCatching { updater.install(file) }
+                runCatching { updater.install(file,targetVersion) }
                     .onFailure {
                         ledger.executionLog.event("update","install","launch_failed",org.json.JSONObject().put("errorType",it.javaClass.simpleName))
                         Toast.makeText(this@MainActivity,"无法打开安装器，请到「账单与备份」保存安装包后手动安装",Toast.LENGTH_LONG).show()
@@ -630,10 +634,9 @@ class MainActivity : Activity() {
         }
         install.setOnClickListener {
             if(downloading)return@setOnClickListener
-            // A finished download installs directly. Re-downloading 22 MB because the
-            // permission round trip dropped `release` is what made this look stuck.
-            updater.downloadedApk()?.let { offerInstall(it); return@setOnClickListener }
             val found = release ?: return@setOnClickListener
+            // A cached file is eligible only for the release currently shown in this sheet.
+            updater.downloadedApk(found.versionName)?.let { offerInstall(it,found.versionName); return@setOnClickListener }
             downloading=true; install.isEnabled=false; install.text="正在下载…"
             task=uiScope.launch {
                 try {
@@ -641,7 +644,7 @@ class MainActivity : Activity() {
                         runOnUiThread { if(!isFinishing&&!isDestroyed)install.text="正在下载 $percent%" }
                     }
                     ledger.executionLog.event("update","download","complete",org.json.JSONObject().put("bytes",file.length()))
-                    install.text="下载完成"; offerInstall(file)
+                    install.text="下载完成"; offerInstall(file,found.versionName)
                 } catch(cancelled:CancellationException) {
                     install.text="下载已取消，点此重试"; install.isEnabled=true; throw cancelled
                 }

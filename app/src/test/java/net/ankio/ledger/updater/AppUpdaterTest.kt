@@ -152,6 +152,25 @@ class AppUpdaterTest {
             """{"versions":[{"version":"0.14.9"},{"version":"0.14.10"}]}"""))
     }
 
+    @Test fun cachedApkMustMatchBothApplicationAndReleaseVersion() {
+        assertTrue(AppUpdater.matchesTargetApk(
+            AppUpdater.ApkIdentity("com.ibis.expense.personal", "0.14.15"),
+            "0.14.15",
+            "com.ibis.expense.personal",
+        ))
+        assertFalse(AppUpdater.matchesTargetApk(
+            AppUpdater.ApkIdentity("com.ibis.expense", "0.14.15"),
+            "0.14.15",
+            "com.ibis.expense.personal",
+        ))
+        assertFalse(AppUpdater.matchesTargetApk(
+            AppUpdater.ApkIdentity("com.ibis.expense.personal", "0.14.14"),
+            "0.14.15",
+            "com.ibis.expense.personal",
+        ))
+        assertFalse(AppUpdater.matchesTargetApk(null, "0.14.15", "com.ibis.expense.personal"))
+    }
+
     /** A vendor ROM without the per-app page must still land on a settings screen. */
     @Test fun aPermissionGrantThatNeedsTheFullListStillOpensSomething() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
@@ -166,11 +185,37 @@ class AppUpdaterTest {
         assertEquals(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, updater.installPermissionIntent().action)
     }
 
-    /**
-     * Completion is decided by the declared byte count, not by the server closing the
-     * connection. A response that keeps its socket open after the last byte used to leave
-     * the download sitting at 100% with nothing to tap.
-     */
+    @Test fun staleGenericAndOlderVersionCacheCannotSatisfyTheRequestedRelease() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val directory = java.nio.file.Files.createTempDirectory("updater-cache").toFile()
+        try {
+            java.io.File(directory, "update.apk").writeBytes(byteArrayOf(1))
+            val old = AppUpdater.apkFile(directory, "0.14.14").apply { writeBytes(byteArrayOf(2)) }
+            val wrongTarget = AppUpdater.apkFile(directory, "0.14.15").apply { writeBytes(byteArrayOf(3)) }
+            val inspector: (java.io.File) -> AppUpdater.ApkIdentity? = {
+                if (it == old || it == wrongTarget) AppUpdater.ApkIdentity(context.packageName, "0.14.14") else null
+            }
+            assertNull(AppUpdater.findCachedApk(directory, "0.14.15", inspector, context.packageName))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun validVersionBoundCacheSatisfiesTheMatchingReleaseOnly() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val directory = java.nio.file.Files.createTempDirectory("updater-cache").toFile()
+        try {
+            val target = AppUpdater.apkFile(directory, "0.14.15").apply { writeBytes(byteArrayOf(3)) }
+            val inspector: (java.io.File) -> AppUpdater.ApkIdentity? = {
+                AppUpdater.ApkIdentity(context.packageName, "0.14.15")
+            }
+            assertEquals(target, AppUpdater.findCachedApk(directory, "0.14.15", inspector, context.packageName))
+            assertNull(AppUpdater.findCachedApk(directory, "0.14.16", inspector, context.packageName))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun aTransferFinishesAtTheDeclaredLengthWithoutWaitingForTheConnectionToClose() {
         val payload = ByteArray(96 * 1024) { (it % 251).toByte() }
         // A hand-written HTTP response so the socket can stay open after the last byte:
@@ -193,7 +238,10 @@ class AppUpdaterTest {
             }
         }
         try {
-            val updater = AppUpdater(org.robolectric.RuntimeEnvironment.getApplication(), "0.14.11")
+            val context = org.robolectric.RuntimeEnvironment.getApplication()
+            val updater = AppUpdater(context, "0.14.11") {
+                AppUpdater.ApkIdentity(context.packageName, "0.14.11")
+            }
             val url = "http://127.0.0.1:${server.localPort}/apk"
             val progress = mutableListOf<Int>()
             val file = runBlocking {
@@ -203,7 +251,7 @@ class AppUpdaterTest {
             }
             assertEquals(payload.size.toLong(), file.length())
             assertEquals(payload.toList(), file.readBytes().toList())
-            // 100 is only reachable once the temp file has been finalised.
+            assertEquals("update-0.14.11.apk", file.name)
             assertEquals(100, progress.last())
         } finally {
             server.close()

@@ -1,5 +1,5 @@
 {
-  "version": "0.14.15",
-  "notes": "付款识别只用已有分类。拼多多账单默认归入「购物」，找不到匹配时按收支归入「其他」或「其他收入」。",
-  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.15/JiYiBi-0.14.15-arm64.apk"
+  "version": "0.14.16",
+  "notes": "修复应用内升级误开旧安装包：下载文件现在按目标版本独立保存，并验证安装包内的应用包名和版本号与更新信息一致。",
+  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.16/JiYiBi-0.14.16-arm64.apk"
 }

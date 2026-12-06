@@ -32,6 +32,7 @@ import org.json.JSONObject
 class AppUpdater(
     private val context: Context,
     private val localVersionName: String = BuildConfig.VERSION_NAME,
+    private val apkIdentityReader: ((File) -> ApkIdentity?)? = null,
 ) {
     data class Release(
         val versionName: String,
@@ -171,18 +172,32 @@ class AppUpdater(
         null
     }
 
+    data class ApkIdentity(val packageName: String, val versionName: String?)
+
+    private fun inspectApk(file: File): ApkIdentity? {
+        apkIdentityReader?.let { return it(file) }
+        val info = context.packageManager.getPackageArchiveInfo(file.absolutePath, 0) ?: return null
+        return ApkIdentity(info.packageName, info.versionName)
+    }
+
+    internal fun isValidApk(file: File, targetVersion: String): Boolean =
+        file.isFile && file.length() > 0 && matchesTargetApk(
+            inspectApk(file),
+            targetVersion,
+            context.packageName,
+        )
+
     /**
-     * Downloads into cache/updates, leaving nothing behind on failure or cancellation.
-     * Returns only a completed file whose byte count matches the declared length.
+     * Downloads into a release-specific cache path. A partial transfer is only promoted
+     * after its embedded package and version match the release metadata.
      */
     suspend fun download(release: Release, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
-        // A mirror that answered the check can still refuse the transfer; fall back to
-        // the GitHub asset rather than sending the user to a browser.
+        require(VERSION_TAG.matches(release.versionName)) { "更新版本号无效，请重新检查更新" }
         val candidates = (listOf(release.apkUrl) + release.fallbackApkUrls).distinct()
         var lastError: Throwable? = null
         for ((index, url) in candidates.withIndex()) {
             try {
-                return@withContext fetchApk(url, onProgress)
+                return@withContext fetchApk(url, release.versionName, onProgress)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -194,13 +209,12 @@ class AppUpdater(
         throw lastError ?: IllegalStateException("下载失败，请重试")
     }
 
-    /** One transfer into cache/updates, leaving nothing behind unless it fully succeeded. */
-    private suspend fun fetchApk(url: String, onProgress: (Int) -> Unit): File {
+    /** One transfer into a version-bound temp file, promoted only after validation. */
+    private suspend fun fetchApk(url: String, version: String, onProgress: (Int) -> Unit): File {
         val dir = File(context.cacheDir, UPDATE_DIRECTORY).apply { mkdirs() }
-        val target = File(dir, APK_NAME)
-        val partial = File(dir, "$APK_NAME.part")
+        val target = apkFile(dir, version)
+        val partial = File(dir, "${target.name}.part")
         partial.delete()
-        target.delete()
         return try {
             request(url, DOWNLOAD_READ_TIMEOUT_MS) { conn ->
                 val declared = conn.contentLengthLong
@@ -232,26 +246,31 @@ class AppUpdater(
                 if (written <= 0L) throw IllegalStateException("下载内容为空")
                 if (declared > 0 && written != declared) throw IllegalStateException("下载不完整，请重试")
             }
-            if (!partial.renameTo(target)) {
-                partial.copyTo(target, overwrite = true)
-                partial.delete()
-            }
-            if (target.length() <= 0L) {
-                target.delete()
+            if (partial.length() <= 0L) {
                 throw IllegalStateException("安装包为空，请重试")
+            }
+            if (!isValidApk(partial, version)) {
+                throw IllegalStateException("安装包版本与更新信息不符，请重新下载")
+            }
+            if (!partial.renameTo(target)) {
+                target.delete()
+                if (!partial.renameTo(target)) throw IllegalStateException("无法保存安装包，请重试")
             }
             onProgress(100)
             target
         } catch (error: Throwable) {
             partial.delete()
-            target.delete()
             throw error
         }
     }
 
-    /** A previously completed download, so returning from the system settings can install it. */
-    fun downloadedApk(): File? = File(File(context.cacheDir, UPDATE_DIRECTORY), APK_NAME)
-        .takeIf { it.isFile && it.length() > 0 }
+    /** A completed APK only counts for the release whose embedded version it matches. */
+    fun downloadedApk(targetVersion: String): File? = findCachedApk(
+        File(context.cacheDir, UPDATE_DIRECTORY),
+        targetVersion,
+        ::inspectApk,
+        context.packageName,
+    )
 
     /** Drops interrupted transfers only. A finished download survives the settings round trip. */
     fun clearPartialDownloads() {
@@ -281,9 +300,9 @@ class AppUpdater(
 
     fun installPermissionIntent(): Intent = installPermissionIntents().first()
 
-    /** Opens the installer through the provider that exposes only cache/updates. */
-    fun install(apk: File) {
-        require(apk.isFile && apk.length() > 0) { "安装包不完整，请重新下载" }
+    /** Opens only an APK whose embedded identity still matches the checked release. */
+    fun install(apk: File, targetVersion: String) {
+        require(isValidApk(apk, targetVersion)) { "安装包版本与更新信息不符，请重新下载" }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
         context.startActivity(
             Intent(Intent.ACTION_VIEW).apply {
@@ -362,7 +381,8 @@ class AppUpdater(
         const val OFFLINE_MESSAGE = "网络不可用，可稍后重试"
 
         private const val UPDATE_DIRECTORY = "updates"
-        private const val APK_NAME = "update.apk"
+        private const val APK_PREFIX = "update-"
+        private const val APK_SUFFIX = ".apk"
         private const val NOTES_LIMIT = 600
         private const val BUFFER_SIZE = 8192
         private const val CONNECT_TIMEOUT_MS = 8_000
@@ -373,6 +393,25 @@ class AppUpdater(
         private const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
         private val USER_AGENT = "JiYiBi-Android/${BuildConfig.VERSION_NAME}"
         private const val GITHUB_ACCEPT = "application/vnd.github+json"
+
+        internal fun apkFile(directory: File, version: String): File {
+            require(VERSION_TAG.matches(version)) { "更新版本号无效" }
+            return File(directory, "$APK_PREFIX$version$APK_SUFFIX")
+        }
+
+        internal fun matchesTargetApk(identity: ApkIdentity?, targetVersion: String, packageName: String): Boolean =
+            VERSION_TAG.matches(targetVersion) && identity != null && identity.packageName == packageName && identity.versionName == targetVersion
+
+        internal fun findCachedApk(
+            directory: File,
+            targetVersion: String,
+            inspect: (File) -> ApkIdentity?,
+            packageName: String,
+        ): File? {
+            if (!VERSION_TAG.matches(targetVersion)) return null
+            val candidate = apkFile(directory, targetVersion)
+            return candidate.takeIf { it.isFile && it.length() > 0 && matchesTargetApk(inspect(it), targetVersion, packageName) }
+        }
 
         /** Strict three numeric segments; a `-beta` style suffix may follow. */
         private val VERSION_TAG = Regex("""^\d+\.\d+\.\d+(?:[-+].*)?$""")
