@@ -17,7 +17,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   assert.equal(await page.evaluate(()=>window.__pendingShade),0,'Before the first measured morph frame the modal must not flash a fully dimmed backdrop');
   assert(reverse.before>0&&reverse.before<.95,'Test must interrupt a partially dimmed entrance');
   assert(Math.abs(reverse.before-reverse.after)<.025,`Reversing a sheet must preserve the backdrop frame: ${JSON.stringify(reverse)}`);
-  assert.equal(reverse.backgroundFilter,'none','Morphing must not repeatedly blur and composite the whole underlying page');
+  // The frosted backdrop is a deliberate static material (app.css sets blur(5px) on
+  // #sheet::backdrop). What must never happen is blur being animated through the morph,
+  // which would recomposite the page every frame.
+  assert.equal(await page.evaluate(()=>getComputedStyle($('sheet'),'::backdrop').transitionProperty.includes('backdrop-filter')),false,'Morphing must not animate backdrop-filter');
+  assert.equal(await page.evaluate(()=>$('sheet').getAnimations({subtree:true}).some(a=>Object.keys(a.effect.getKeyframes()[0]||{}).some(k=>k.includes('backdrop')))),false,'Morphing must not animate the backdrop filter');
   await page.waitForFunction(()=>!document.querySelector('#sheet').open);
   for(const kind of ['sheet','record','manual']){
    const result=await page.evaluate(async(kind)=>{

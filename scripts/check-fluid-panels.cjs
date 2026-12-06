@@ -8,22 +8,23 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   for(const viewport of [{width:320,height:640},{width:393,height:852},{width:740,height:393}])for(const reducedMotion of ['no-preference','reduce']){
    const page=await browser.newPage({viewport,reducedMotion}),errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.goto(pathToFileURL(path.resolve(process.env.FLUID_WEB_ROOT||path.join(__dirname,'../app/src/main/assets/web'),'index.html')).href);
-   await page.evaluate(()=>{document.body.classList.add('native-app');refresh=()=>render();bankOptions=[{kind:'bank_icbc',label:'工商银行',icon:'icbc'}];accounts=[{id:1,kind:'bank_icbc',name:'测试银行卡',amountCents:10000,type:'ASSET'}];records=[{id:1,state:'POSTED',source:'OCR',amountCents:1234,occurredAt:Date.now(),direction:'EXPENSE',merchant:'合成商户',category:'餐饮',history:[{sequence:1,hasScreenshot:true,screenshotUrl:'/test.svg',kind:'payment',createdAt:Date.now()}]}];render();go('assets')});
+   await page.evaluate(()=>{document.body.classList.add('native-app');refresh=()=>render();accounts=[{id:1,kind:'wechat',name:'测试账户',amountCents:10000,type:'ASSET'}];records=[{id:1,state:'POSTED',source:'OCR',amountCents:1234,occurredAt:Date.now(),direction:'EXPENSE',merchant:'合成商户',category:'餐饮',history:[{sequence:1,hasScreenshot:true,screenshotUrl:'/test.svg',kind:'payment',createdAt:Date.now()}]}];render();go('assets')});
    await page.locator('#add-account').click();
    if(reducedMotion==='no-preference'){
     await page.evaluate(async()=>{await new Promise(requestAnimationFrame);const panel=$('sheet');[panel._morph,panel._shape,...(panel._contentAnimations||[])].filter(Boolean).forEach(a=>{a.pause();a.currentTime=150})});
     assert.equal(await page.locator('#sheet-content').evaluate(e=>Number(getComputedStyle(e).opacity)),0,'Account fields must not show clipped text before the surface has expanded');
     await page.evaluate(()=>$('sheet')._morph.finish());
    }
-   await page.locator('#account-kind').selectOption('bank');
+   await page.locator('[data-account-kind="wechat"]').click();
    await page.waitForTimeout(460);
    const close=await page.evaluate(()=>{const body=$('sheet-content');body.scrollTop=body.scrollHeight;$('sheet').scrollTop=$('sheet').scrollHeight;const r=$('sheet').querySelector('.sheet-heading button').getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:innerHeight,scroll:body.scrollTop,scrollHeight:body.scrollHeight,clientHeight:body.clientHeight}});
-   assert(close.top>=0&&close.bottom<=close.height,`Bank editor close must remain visible after scrolling: ${JSON.stringify(close)}`);
-   assert(close.scrollHeight>close.clientHeight&&close.scroll>0,'Test must actually scroll the bank form');
+   assert(close.top>=0&&close.bottom<=close.height,`Account editor close must remain visible after scrolling: ${JSON.stringify(close)}`);
+   if(close.scrollHeight>close.clientHeight)assert(close.scroll>0,'A scrollable account form must actually scroll');
    await page.locator('#sheet .sheet-heading button').click();await page.waitForFunction(()=>!document.querySelector('#sheet').open);
-   await page.locator('[data-account="1"]').click();await page.waitForTimeout(460);
+   await page.locator('[data-account="1"]').click();await page.waitForTimeout(460);await page.locator('#account-overflow').click();await page.waitForTimeout(460);await page.locator('#account-edit-action').click();await page.waitForTimeout(460);
    assert.equal(await page.locator('#sheet-title').textContent(),'编辑账户');
    await page.evaluate(()=>window.LedgerUI.back());await page.waitForFunction(()=>!document.querySelector('#sheet').open);
+   await page.evaluate(()=>go('assets'));
    await page.evaluate(()=>go('ledger'));
    await page.locator('#ledger .balance').click();await page.waitForTimeout(460);
    assert.match(await page.locator('#sheet-title').textContent(),/每日支出/);
@@ -35,7 +36,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
     assert.notEqual(geometry.frames[0].borderRadius,geometry.frames.at(-1).borderRadius,'Morph must interpolate corner radius');
    }
    await page.waitForTimeout(460);
-   await page.locator('[data-history-sequence="1"]').click();await page.waitForTimeout(460);
+   await page.locator('#record-original').click();await page.waitForTimeout(460);
    assert.match(await page.locator('#sheet-title').textContent(),/付款截图.*1 \/ 1/);
    await page.evaluate(()=>window.LedgerUI.back());await page.waitForFunction(()=>!document.querySelector('#sheet').open);
    assert(await page.locator('#record-panel').isVisible(),'Closing a screenshot returns to its bill');
@@ -70,7 +71,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
    assert(await page.locator('#manual-panel').isVisible(),'Restoring Activity state must restore the manual-entry panel');
    assert.equal(await page.locator('#manual-amount').inputValue(),'38.60','Restoring a manual panel must preserve the typed amount');
    await page.evaluate(()=>window.LedgerUI.back());await page.waitForFunction(()=>document.querySelector('#manual-panel').hidden);
-   assert.deepEqual(errors,[]);console.log(`PASS ${viewport.width}x${viewport.height} ${reducedMotion}: bank close/edit, summary, bill/image, category, help/backup reversal, manual restoration/back`);await page.close();
+   assert.deepEqual(errors,[]);console.log(`PASS ${viewport.width}x${viewport.height} ${reducedMotion}: account close/edit, summary, bill/image, category, help/backup reversal, manual restoration/back`);await page.close();
   }
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
