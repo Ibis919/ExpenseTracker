@@ -115,6 +115,9 @@ class AppUpdaterTest {
     @Test fun everySourceIsQueriedInParallel() {
         assertEquals(3, AppUpdater.RELEASE_MIRRORS.size)
         assertTrue(AppUpdater.RELEASE_MIRRORS.all { it.startsWith("https://") && it.endsWith("/update-personal.json") })
+        // A branch ref is cached for hours, so a release would stay invisible; @latest
+        // follows the newest tag, which is written before that tag is pushed.
+        assertTrue(AppUpdater.RELEASE_MIRRORS.all { it.contains("@latest/") })
         // update.json belongs to the older com.ibis.expense package; serving it here
         // would offer a build this app cannot install over itself.
         assertTrue(AppUpdater.RELEASE_MIRRORS.none { it.endsWith("/update.json") })

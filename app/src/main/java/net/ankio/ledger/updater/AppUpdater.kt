@@ -239,18 +239,20 @@ class AppUpdater(
         private const val APK_ASSET_PREFIX = "JiYiBi-"
 
         /**
-         * The three jsDelivr entry points this project has used since 0.9.1, read from
-         * `main` so a published release is visible without a new app build. api.github.com
-         * is asked in parallel and is not a prerequisite for a successful check.
+         * The three jsDelivr entry points this project has used since 0.9.1, resolved at
+         * `@latest` rather than a branch. A branch ref is cached for many hours, so a
+         * fresh release stayed invisible; `@latest` follows the newest release tag, and
+         * `update-personal.json` is committed before each tag, so it is current the moment
+         * the tag exists. api.github.com is asked in parallel and is not a prerequisite.
          *
          * This reads `update-personal.json`, not `update.json`: the latter is the update
          * channel of the older `com.ibis.expense` package and still points at 0.13.0, so
          * serving it here would offer a build this app cannot install over itself.
          */
         internal val RELEASE_MIRRORS = listOf(
-            "https://cdn.jsdelivr.net/gh/Ibis919/ExpenseTracker@main/update-personal.json",
-            "https://fastly.jsdelivr.net/gh/Ibis919/ExpenseTracker@main/update-personal.json",
-            "https://gcore.jsdelivr.net/gh/Ibis919/ExpenseTracker@main/update-personal.json",
+            "https://cdn.jsdelivr.net/gh/Ibis919/ExpenseTracker@latest/update-personal.json",
+            "https://fastly.jsdelivr.net/gh/Ibis919/ExpenseTracker@latest/update-personal.json",
+            "https://gcore.jsdelivr.net/gh/Ibis919/ExpenseTracker@latest/update-personal.json",
         )
 
         /** Shown for a timeout, no connectivity or any other failed request. */

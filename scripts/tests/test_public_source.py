@@ -18,7 +18,7 @@ class PublicSourceTest(unittest.TestCase):
                      'docs/releases/v0.14.3.md', 'docs/upgrade-without-data-loss.md',
                      'docs/releases/v0.14.4.md', 'docs/releases/v0.14.5.md',
                       'docs/releases/v0.14.6.md', 'docs/releases/v0.14.7.md', 'docs/releases/v0.14.8.md',
-                     'docs/releases/v0.14.9.md', 'docs/releases/v0.14.10.md',
+                     'docs/releases/v0.14.9.md', 'docs/releases/v0.14.10.md', 'docs/releases/v0.14.11.md',
                      'app/src/main/assets/policies/privacy.txt', 'app/src/main/assets/policies/terms.txt']:
             self.assertTrue(MODULE.publishable(name), name)
 
