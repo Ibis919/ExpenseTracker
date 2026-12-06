@@ -83,7 +83,6 @@ jobs:
         with:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-android-all-${{ runner.os }}
-        if-no-files-found: ignore
       - name: Prepare and verify pinned V6 build inputs
         run: python scripts/prepare-ledger-build.py
       - name: Install SDK
