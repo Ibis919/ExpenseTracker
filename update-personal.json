@@ -1,5 +1,5 @@
 {
-  "version": "0.14.12",
-  "notes": "修好应用内检查更新装不上：补上「安装未知应用」权限，下载完成后能正常拉起系统安装器；已下载的安装包不再重复下载。",
-  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.12/JiYiBi-0.14.12-arm64.apk"
+  "version": "0.14.13",
+  "notes": "检查更新不再显示过期的版本：改为先读取实时的版本列表，再按具体版本号取配置，新版本发布后立刻可见。",
+  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.13/JiYiBi-0.14.13-arm64.apk"
 }

@@ -116,6 +116,42 @@ class AppUpdaterTest {
         }
     }
 
+    /**
+     * The tag list is the live one; picking the newest must be numeric, not the order the
+     * API happens to return, and a tag that is not a version must be skipped.
+     */
+    @Test fun theNewestPublishedTagIsChosenNumerically() {
+        val listing = """{"type":"gh","versions":[
+            {"version":"0.14.9"},{"version":"0.14.12"},{"version":"0.14.10"},
+            {"version":"0.14.11"},{"version":"nightly"},{"version":"0.14.8"}
+        ]}"""
+        assertEquals("0.14.12", AppUpdater.pickNewestTag(listing))
+        assertNull(AppUpdater.pickNewestTag("""{"versions":[]}"""))
+        assertNull(AppUpdater.pickNewestTag("""{"versions":[{"version":"nightly"}]}"""))
+        assertNull(AppUpdater.pickNewestTag("not json"))
+    }
+
+    /** The release feed names each tag in its entry id; that is the third route. */
+    @Test fun theReleaseFeedTagIsReadFromTheEntryId() {
+        val feed = """
+            <feed>
+              <id>tag:github.com,2008:https://github.com/Ibis919/ExpenseTracker/releases</id>
+              <title>Release notes from ExpenseTracker</title>
+              <entry><id>tag:github.com,2008:Repository/1355486039/v0.14.12</id><title>v0.14.12</title></entry>
+              <entry><id>tag:github.com,2008:Repository/1355486039/v0.14.11</id><title>v0.14.11</title></entry>
+            </feed>
+        """.trimIndent()
+        assertEquals("0.14.12", AppUpdater.pickNewestTag(feed))
+        // The feed's own <id>/<title> must not be mistaken for a release.
+        assertNull(AppUpdater.pickNewestTag("<feed><title>Release notes</title></feed>"))
+    }
+
+    /** 0.14.10 is newer than 0.14.9 even though it sorts earlier as a string. */
+    @Test fun versionOrderingIsNotLexicographic() {
+        assertEquals("0.14.10", AppUpdater.pickNewestTag(
+            """{"versions":[{"version":"0.14.9"},{"version":"0.14.10"}]}"""))
+    }
+
     /** A vendor ROM without the per-app page must still land on a settings screen. */
     @Test fun aPermissionGrantThatNeedsTheFullListStillOpensSomething() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()

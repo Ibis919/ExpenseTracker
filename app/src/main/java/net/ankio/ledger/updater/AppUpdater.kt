@@ -51,10 +51,9 @@ class AppUpdater(
     val localBuildNumber: Int get() = BuildConfig.VERSION_CODE
 
     /**
-     * Asks every source at once and keeps the newest answer. The jsDelivr mirrors are
-     * reachable where api.github.com is not, which is the common case on a mainland
-     * connection, and running them in parallel means a blocked source costs nothing
-     * but its own timeout. Each source is optional: the check succeeds if any replies.
+     * Asks every source at once and keeps the newest answer. api.github.com is not
+     * reachable on many mainland connections, so the sources are redundant and running
+     * them in parallel means a blocked one costs nothing but its own timeout.
      *
      * Bounded by [CHECK_TIMEOUT_MS] so a stalled socket cannot keep the sheet waiting:
      * the caller always gets an answer and the UI thread is never blocked.
@@ -62,9 +61,11 @@ class AppUpdater(
     suspend fun check(): Result {
         val releases = withTimeoutOrNull(CHECK_TIMEOUT_MS) {
             coroutineScope {
-                val mirrors = RELEASE_MIRRORS.map { url -> async { fetchMirrorRelease(url) } }
+                val tagged = async { fetchTaggedRelease() }
                 val api = async { fetchApiRelease() }
-                (mirrors + api).mapNotNull { it.await() }
+                val atom = async { fetchAtomRelease() }
+                val mirrors = RELEASE_MIRRORS.map { url -> async { fetchMirrorRelease(url) } }
+                (listOf(tagged, api, atom) + mirrors).mapNotNull { it.await() }
             }
         }
         if (releases.isNullOrEmpty()) return Result.Failed(OFFLINE_MESSAGE)
@@ -74,6 +75,60 @@ class AppUpdater(
             return Result.Latest(localVersionName)
         }
         return Result.Newer(newest)
+    }
+
+    /**
+     * The accurate mirror path, in two steps: list the published versions, then read the
+     * config at an explicit `@v<tag>` path.
+     *
+     * The plain `@latest` / `@main` paths are served from a pointer that jsDelivr caches
+     * for hours — measured still returning the previous release long after a new tag
+     * existed, which is exactly how a user ended up being told 0.14.11 was current when
+     * 0.14.12 had shipped. Neither half of this path is cached: the version listing is
+     * generated per request, and an explicit tag is immutable.
+     */
+    private suspend fun fetchTaggedRelease(): Release? = try {
+        val newest = newestPublishedTag() ?: return null
+        val url = "$JSDELIVR_ROOT/Ibis919/ExpenseTracker@v$newest/update-personal.json"
+        val body = request(url, MIRROR_READ_TIMEOUT_MS) { conn ->
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }
+        // Trust the payload's own version, but never let it claim something older than the
+        // tag that produced it: the tag is what the release page actually published.
+        parseMirror(body)?.let { release ->
+            if (versionCode(release.versionName) >= versionCode(newest)) release
+            else release.copy(versionName = newest)
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * The release feed on github.com itself. It needs neither the API host nor a CDN, so
+     * it covers the case where both of those are blocked but the releases page still
+     * opens. It names the tag and nothing else, so the note is empty and the APK URL is
+     * built from the same naming rule the release assets use.
+     */
+    private suspend fun fetchAtomRelease(): Release? = try {
+        val body = request(RELEASES_ATOM, MIRROR_READ_TIMEOUT_MS) { conn ->
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }
+        val newest = pickNewestTag(body) ?: return null
+        Release(newest, "", githubAssetUrl(newest), emptyList())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The highest published tag, read from the live version listing. */
+    private suspend fun newestPublishedTag(): String? {
+        val body = request("$JSDELIVR_DATA/Ibis919/ExpenseTracker", MIRROR_READ_TIMEOUT_MS) { conn ->
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }
+        return pickNewestTag(body)
     }
 
     /** One mirror payload: a tag, notes and an absolute APK URL. Any failure is simply absent. */
@@ -258,6 +313,13 @@ class AppUpdater(
         const val RELEASES_PAGE = "https://github.com/Ibis919/ExpenseTracker/releases/latest"
         private const val RELEASES_BASE = "https://github.com/Ibis919/ExpenseTracker/releases/download"
         private const val APK_ASSET_PREFIX = "JiYiBi-"
+        /** Serves immutable files for an explicit tag; only pointer refs are cached. */
+        private const val JSDELIVR_ROOT = "https://cdn.jsdelivr.net/gh"
+        /** Live package metadata; answers per request, so new tags appear immediately. */
+        private const val JSDELIVR_DATA = "https://data.jsdelivr.com/v1/packages/gh"
+        private const val RELEASES_ATOM = "https://github.com/Ibis919/ExpenseTracker/releases.atom"
+        /** `tag:github.com,2008:Repository/<id>/v0.14.12` */
+        private val ATOM_TAG = Regex("/v(\\d+\\.\\d+\\.\\d+)</id>")
 
         /**
          * The three jsDelivr entry points this project has used since 0.9.1, resolved at
@@ -334,6 +396,22 @@ class AppUpdater(
         }
 
         internal fun isNewer(remoteCode: Int, localCode: Int): Boolean = remoteCode > localCode
+
+        /**
+         * The highest version tag in either a jsDelivr version listing or a release feed.
+         * Both routes only name tags, so this picks by [versionCode] rather than trusting
+         * the order they arrived in, and ignores anything that is not a version.
+         */
+        internal fun pickNewestTag(body: String): String? {
+            val listed = runCatching {
+                val versions = JSONObject(body).getJSONArray("versions")
+                (0 until versions.length()).mapNotNull {
+                    runCatching { versions.getJSONObject(it).optString("version").trim() }.getOrNull()
+                }
+            }.getOrNull().orEmpty()
+            val feed = ATOM_TAG.findAll(body).mapNotNull { it.groupValues.getOrNull(1) }.toList()
+            return (listed + feed).filter { VERSION_TAG.matches(it) }.maxByOrNull { versionCode(it) }
+        }
 
         /**
          * A mirror payload is the small JSON checked into this repo:
