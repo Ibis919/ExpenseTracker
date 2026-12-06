@@ -24,6 +24,7 @@ class LocalRecognitionClient(context: android.content.Context) {
         livePaymentAt: Long? = null,
         expenseOnly: Boolean = false,
         origin: String = "",
+        skipIncome: Boolean = false,
     ): RecognitionResult = withContext(Dispatchers.IO) {
         val taskContext=currentCoroutineContext()
         fun checkAllowed() {
@@ -50,7 +51,7 @@ class LocalRecognitionClient(context: android.content.Context) {
                     val box = line.box
                     LocalOcrLine(line.text, box?.left ?: 0, box?.top ?: 0, box?.right ?: 0, box?.bottom ?: 0)
                 }
-                val bill = LocalOcrBillParser.parse(lines, ocr.width, ocr.height, receivedAt, livePaymentAt, expenseOnly, origin)
+                val bill = LocalOcrBillParser.parse(lines, ocr.width, ocr.height, receivedAt, livePaymentAt, expenseOnly, origin, skipIncome)
                 net.ankio.ledger.core.TransactionRejection.reason(ocr.rawText,manualCapture=!expenseOnly && livePaymentAt==null)?.let { reason ->
                     return@run RecognitionResult(ocr.rawText.take(16_384),null,screenshot=submitted,skipReason=reason)
                 }

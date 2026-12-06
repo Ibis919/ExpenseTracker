@@ -140,6 +140,33 @@ class LedgerWebBridgeTest {
         } finally { app.store.delete(record.id) }
     }
 
+    /** The capture card's note field writes through this; nothing else may change. */
+    @Test fun captureCardNoteIsSavedWithoutTouchingTheBill() = withBridge {
+        val now = System.currentTimeMillis()
+        val capture = Capture(Source.OCR, "shake:com.tencent.mm", "合成摇一摇备注 ${UUID.randomUUID()}", now)
+        val bill = ParsedBill(1234L, Direction.EXPENSE, "合成备注商户", "餐饮", now, null, true, "")
+        val record = (app.store.ingest(capture, bill) as IngestResult.Saved).record
+        try {
+            val saved = app.store.setNote(record.id, record.uid, "  午饭请同事  ")
+            assertEquals("午饭请同事", saved.note)
+            assertEquals(1234L, saved.bill.amountCents)
+            assertEquals(Direction.EXPENSE, saved.bill.direction)
+            assertEquals(record.bill.merchant, saved.bill.merchant)
+            assertEquals(capture, saved.capture)
+            assertEquals(RecordState.POSTED, saved.state)
+
+            // A stale identity must not edit someone else's bill.
+            runCatching { app.store.setNote(record.id, "other-uid", "不应写入") }.also {
+                assertTrue("$it", it.isFailure)
+            }
+            assertEquals("午饭请同事", app.store.get(record.id)!!.note)
+
+            // Repeating the same text is a no-op, and clearing is allowed.
+            assertEquals("午饭请同事", app.store.setNote(record.id, record.uid, "午饭请同事").note)
+            assertEquals("", app.store.setNote(record.id, record.uid, "").note)
+        } finally { app.store.delete(record.id) }
+    }
+
     private fun input(id: Long = 0) = JSONObject().put("id", id).put("amount", "12.34")
         .put("direction", "EXPENSE").put("merchant", "桥接合成测试商户")
         .put("category", "餐饮").put("occurredAt", System.currentTimeMillis())

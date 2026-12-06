@@ -13,10 +13,12 @@ class PublicSourceTest(unittest.TestCase):
         for name in ['app/src/main/assets/web/app.js', 'third_party/ocr-runtime/opencv-minimal-arm64-v8a.aar',
                      'gradle/wrapper/gradle-wrapper.jar', 'NOTICE.md',
                      '.github/workflows/android.yml', 'tools/ui-checks/package-lock.json', 'update.json',
+                     'update-personal.json',
                      'docs/personal-migration.md', 'docs/releases/v0.14.1.md', 'docs/releases/v0.14.2.md',
                      'docs/releases/v0.14.3.md', 'docs/upgrade-without-data-loss.md',
                      'docs/releases/v0.14.4.md', 'docs/releases/v0.14.5.md',
                       'docs/releases/v0.14.6.md', 'docs/releases/v0.14.7.md', 'docs/releases/v0.14.8.md',
+                     'docs/releases/v0.14.9.md',
                      'app/src/main/assets/policies/privacy.txt', 'app/src/main/assets/policies/terms.txt']:
             self.assertTrue(MODULE.publishable(name), name)
 

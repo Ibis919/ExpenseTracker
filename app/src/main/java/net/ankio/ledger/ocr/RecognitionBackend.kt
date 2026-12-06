@@ -9,5 +9,5 @@ data class RecognitionResult(val rawText:String,val bill:ParsedBill?,val screens
 /** In-process seam for cancellation/queue tests; the app always uses the bundled implementation. */
 fun interface RecognitionBackend {
     suspend fun recognize(image:ByteArray,onPrepared:(ByteArray)->Unit,stillAllowed:()->Boolean,
-        livePaymentAt:Long?,expenseOnly:Boolean,origin:String):RecognitionResult
+        livePaymentAt:Long?,expenseOnly:Boolean,origin:String,skipIncome:Boolean):RecognitionResult
 }

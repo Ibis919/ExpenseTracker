@@ -29,7 +29,7 @@ class ExecutionLogTest {
         val id=app.tasks.create(Source.IMAGE,"synthetic failure")
         val failure=net.ankio.ledger.ocr.RecognitionException("图片无法识别")
         val client=net.ankio.ledger.ocr.OcrClient(app,
-            net.ankio.ledger.ocr.RecognitionBackend { _,_,_,_,_,_ -> throw failure })
+            net.ankio.ledger.ocr.RecognitionBackend { _,_,_,_,_,_,_ -> throw failure })
         try {
             app.executionLog.start()
             val actual=runCatching {

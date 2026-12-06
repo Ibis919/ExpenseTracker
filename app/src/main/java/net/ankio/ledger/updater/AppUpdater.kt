@@ -11,11 +11,14 @@ import java.net.URL
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import net.ankio.ledger.BuildConfig
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -30,7 +33,13 @@ class AppUpdater(
     private val context: Context,
     private val localVersionName: String = BuildConfig.VERSION_NAME,
 ) {
-    data class Release(val versionName: String, val notes: String, val apkUrl: String)
+    data class Release(
+        val versionName: String,
+        val notes: String,
+        val apkUrl: String,
+        /** Tried in order when [apkUrl] fails to transfer, so a blocked mirror is not a dead end. */
+        val fallbackApkUrls: List<String> = emptyList(),
+    )
 
     sealed class Result {
         data class Newer(val release: Release) : Result()
@@ -42,19 +51,49 @@ class AppUpdater(
     val localBuildNumber: Int get() = BuildConfig.VERSION_CODE
 
     /**
+     * Asks every source at once and keeps the newest answer. The jsDelivr mirrors are
+     * reachable where api.github.com is not, which is the common case on a mainland
+     * connection, and running them in parallel means a blocked source costs nothing
+     * but its own timeout. Each source is optional: the check succeeds if any replies.
+     *
      * Bounded by [CHECK_TIMEOUT_MS] so a stalled socket cannot keep the sheet waiting:
      * the caller always gets an answer and the UI thread is never blocked.
      */
     suspend fun check(): Result {
-        val body = withTimeoutOrNull(CHECK_TIMEOUT_MS) { fetchReleaseJson() }
-        return if (body == null) Result.Failed(OFFLINE_MESSAGE) else parseRelease(body, localVersionName)
+        val releases = withTimeoutOrNull(CHECK_TIMEOUT_MS) {
+            coroutineScope {
+                val mirrors = RELEASE_MIRRORS.map { url -> async { fetchMirrorRelease(url) } }
+                val api = async { fetchApiRelease() }
+                (mirrors + api).mapNotNull { it.await() }
+            }
+        }
+        if (releases.isNullOrEmpty()) return Result.Failed(OFFLINE_MESSAGE)
+        // The API payload carries the release notes; a mirror answer only has the tag.
+        val newest = releases.maxByOrNull { versionCode(it.versionName) } ?: return Result.Failed(OFFLINE_MESSAGE)
+        if (!isNewer(versionCode(newest.versionName), versionCode(localVersionName))) {
+            return Result.Latest(localVersionName)
+        }
+        return Result.Newer(newest)
     }
 
-    /** The API payload, or null for any transport failure. */
-    private suspend fun fetchReleaseJson(): String? = try {
-        request(LATEST_RELEASE_API, CHECK_READ_TIMEOUT_MS) { conn ->
+    /** One mirror payload: a tag, notes and an absolute APK URL. Any failure is simply absent. */
+    private suspend fun fetchMirrorRelease(url: String): Release? = try {
+        val body = request(url, MIRROR_READ_TIMEOUT_MS) { conn ->
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         }
+        parseMirror(body)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The GitHub API payload, or null for any transport failure. */
+    private suspend fun fetchApiRelease(): Release? = try {
+        val body = request(LATEST_RELEASE_API, CHECK_READ_TIMEOUT_MS) { conn ->
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }
+        (parseRelease(body, localVersionName) as? Result.Newer)?.release
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -67,13 +106,33 @@ class AppUpdater(
      * Returns only a completed file whose byte count matches the declared length.
      */
     suspend fun download(release: Release, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
+        // A mirror that answered the check can still refuse the transfer; fall back to
+        // the GitHub asset rather than sending the user to a browser.
+        val candidates = (listOf(release.apkUrl) + release.fallbackApkUrls).distinct()
+        var lastError: Throwable? = null
+        for ((index, url) in candidates.withIndex()) {
+            try {
+                return@withContext fetchApk(url, onProgress)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                lastError = error
+                if (index == candidates.lastIndex) throw error
+                onProgress(0)
+            }
+        }
+        throw lastError ?: IllegalStateException("下载失败，请重试")
+    }
+
+    /** One transfer into cache/updates, leaving nothing behind unless it fully succeeded. */
+    private suspend fun fetchApk(url: String, onProgress: (Int) -> Unit): File {
         val dir = File(context.cacheDir, UPDATE_DIRECTORY).apply { mkdirs() }
         val target = File(dir, APK_NAME)
         val partial = File(dir, "$APK_NAME.part")
         partial.delete()
         target.delete()
-        try {
-            request(release.apkUrl, DOWNLOAD_READ_TIMEOUT_MS) { conn ->
+        return try {
+            request(url, DOWNLOAD_READ_TIMEOUT_MS) { conn ->
                 val declared = conn.contentLengthLong
                 var written = 0L
                 conn.inputStream.use { input ->
@@ -176,6 +235,23 @@ class AppUpdater(
     companion object {
         const val LATEST_RELEASE_API = "https://api.github.com/repos/Ibis919/ExpenseTracker/releases/latest"
         const val RELEASES_PAGE = "https://github.com/Ibis919/ExpenseTracker/releases/latest"
+        private const val RELEASES_BASE = "https://github.com/Ibis919/ExpenseTracker/releases/download"
+        private const val APK_ASSET_PREFIX = "JiYiBi-"
+
+        /**
+         * The three jsDelivr entry points this project has used since 0.9.1, read from
+         * `main` so a published release is visible without a new app build. api.github.com
+         * is asked in parallel and is not a prerequisite for a successful check.
+         *
+         * This reads `update-personal.json`, not `update.json`: the latter is the update
+         * channel of the older `com.ibis.expense` package and still points at 0.13.0, so
+         * serving it here would offer a build this app cannot install over itself.
+         */
+        internal val RELEASE_MIRRORS = listOf(
+            "https://cdn.jsdelivr.net/gh/Ibis919/ExpenseTracker@main/update-personal.json",
+            "https://fastly.jsdelivr.net/gh/Ibis919/ExpenseTracker@main/update-personal.json",
+            "https://gcore.jsdelivr.net/gh/Ibis919/ExpenseTracker@main/update-personal.json",
+        )
 
         /** Shown for a timeout, no connectivity or any other failed request. */
         const val OFFLINE_MESSAGE = "网络不可用，可稍后重试"
@@ -186,6 +262,8 @@ class AppUpdater(
         private const val BUFFER_SIZE = 8192
         private const val CONNECT_TIMEOUT_MS = 8_000
         private const val CHECK_READ_TIMEOUT_MS = 8_000
+        /** A mirror that has not answered by now is treated as blocked; others may still win. */
+        private const val MIRROR_READ_TIMEOUT_MS = 4_000
         private const val CHECK_TIMEOUT_MS = 8_000L
         private const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
         private val USER_AGENT = "JiYiBi-Android/${BuildConfig.VERSION_NAME}"
@@ -228,6 +306,29 @@ class AppUpdater(
         }
 
         internal fun isNewer(remoteCode: Int, localCode: Int): Boolean = remoteCode > localCode
+
+        /**
+         * A mirror payload is the small JSON checked into this repo:
+         * `{"version":"0.14.8","notes":"…","apkUrl":"https://…/JiYiBi-0.14.8-arm64.apk"}`.
+         * It names one asset, so the GitHub API answer is always kept as the fallback.
+         */
+        internal fun parseMirror(json: String): Release? {
+            val body = runCatching { JSONObject(json) }.getOrNull() ?: return null
+            val version = body.optString("version").trim().removePrefix("v")
+            if (!VERSION_TAG.matches(version)) return null
+            val url = body.optString("apkUrl").trim()
+            if (!url.startsWith("https://")) return null
+            return Release(
+                versionName = version,
+                notes = body.optString("notes").trim().take(NOTES_LIMIT),
+                apkUrl = url,
+                fallbackApkUrls = listOf(githubAssetUrl(version)),
+            )
+        }
+
+        /** The release asset this app would install, by the same naming rule as [pickApk]. */
+        internal fun githubAssetUrl(version: String): String =
+            "$RELEASES_BASE/v$version/${APK_ASSET_PREFIX}$version-arm64.apk"
 
         /** The arm64 build for this ABI, else any `.apk` asset; null when the release has none. */
         internal fun pickApk(release: JSONObject): String? {

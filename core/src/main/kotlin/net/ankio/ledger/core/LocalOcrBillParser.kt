@@ -17,6 +17,12 @@ object LocalOcrBillParser {
     private val number = Regex("(?<![0-9.])([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(\\.[0-9]{1,2})?(?![0-9.])")
     private val paid = Regex("支付成功|付款成功|转账成功|交易成功|扣款成功|成功扣款|已支付|已付款")
     private val received = Regex("收款成功|收款到账|已收款|已收钱|已到账|收入")
+    /**
+     * Wording that only appears when the money left your own account: 「转账给」 and
+     * 「已存入零钱」 both show up on the detail page of a transfer or red packet you sent,
+     * alongside 支付成功, which previously let them pass as income.
+     */
+    private val outgoingTransferIntent = Regex("转账给|已存入零钱|存入对方零钱|对方已收款|已收钱，待对方确认|你已向.{1,20}转账")
     private val pending = Regex("请输入.*密码|输入支付密码|指纹验证|面容验证|待付款|待支付|未支付|未付款|支付中|付款中|交易关闭|支付失败|付款失败|交易失败|已取消|转账中")
     private val amountLabel = Regex("^(?:实付款|实付金额|实付(?!价)|实际支付|付款金额|支付金额|转账金额|交易金额|支出金额|收款金额|到账金额|收入金额|金额)[：:]?")
     private val orderPaidTotal = Regex("^(?:实付款|实付金额|实际支付)[：:]?")
@@ -79,6 +85,13 @@ object LocalOcrBillParser {
         livePaymentAt: Long? = null,
         expenseOnly: Boolean = false,
         origin: String = "",
+        /**
+         * Refuse a bill that reads as income, without changing how the amount is
+         * resolved. [expenseOnly] cannot be reused for this: it also disables the
+         * manual-total and Taobao pay-later amount paths, which must keep working
+         * for a shake on a payment page.
+         */
+        skipIncome: Boolean = false,
     ): ParsedBill? {
         val clean = lines.map { it.copy(text = normalize(it.text).trim().trim('|', '丨').trim()) }
             .filter { it.text.isNotBlank() }
@@ -111,16 +124,25 @@ object LocalOcrBillParser {
         // A success banner must never override a password/pending payment on the same image.
         if (!isRefund && pending.containsMatchIn(compact)) return null
         if (!isRefund && !manualExpense && !verifiedLiveExpense && !paid.containsMatchIn(compact) && !received.containsMatchIn(compact)) return null
+        // A transfer or red packet you send still shows 「支付成功」/「已存入零钱」 on its
+        // detail page, so the received-keyword branch below used to file your own
+        // outgoing money as income. The outgoing wording is the more specific evidence
+        // and must win; a genuine incoming transfer never carries it.
+        val outgoingTransfer = outgoingTransferIntent.containsMatchIn(compact)
         val direction = when {
             isRefund -> Direction.EXPENSE
-            clean.any { incomeType.matches(it.text.replace(" ", "")) } -> Direction.INCOME
-            header?.first?.text?.trim()?.startsWith('+') == true && received.containsMatchIn(compact) -> Direction.INCOME
+            clean.any { incomeType.matches(it.text.replace(" ", "")) } && !outgoingTransfer -> Direction.INCOME
+            header?.first?.text?.trim()?.startsWith('+') == true && received.containsMatchIn(compact) && !outgoingTransfer -> Direction.INCOME
+            outgoingTransfer -> Direction.EXPENSE
             paid.containsMatchIn(compact) -> Direction.EXPENSE
             received.containsMatchIn(compact) -> Direction.INCOME
             manualExpense || verifiedLiveExpense -> Direction.EXPENSE
             else -> return null
         }
         if (expenseOnly && (direction == Direction.INCOME || isRefund)) return null
+        // Shake capture never files income; the caller still needs the expense amount
+        // paths above, so this gate stays separate from [expenseOnly].
+        if (skipIncome && direction == Direction.INCOME) return null
         val reasons = mutableListOf<String>()
         val merchant = merchant(clean, header, width, height).ifBlank {
             when(origin.substringAfter(':')) {

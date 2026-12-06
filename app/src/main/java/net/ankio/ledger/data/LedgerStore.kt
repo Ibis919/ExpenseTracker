@@ -1235,6 +1235,19 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         } finally { db.endTransaction() }
     }
 
+    /**
+     * The note typed on the capture result card. Only the note column changes, so the
+     * amount, direction, account and capture provenance all stay exactly as posted.
+     */
+    @Synchronized fun setNote(id:Long,uid:String,note:String):LedgerRecord {
+        val value=note.trim().take(500)
+        val current=requireNotNull(get(id)) { "账单已不存在" }
+        require(current.uid==uid && current.state==RecordState.POSTED) { "账单已变更，请重新打开" }
+        if(current.note==value)return current
+        writableDatabase.update("records",ContentValues().apply { put("note",value) },"id=?",arrayOf(id.toString()))
+        return requireNotNull(get(id))
+    }
+
     fun customCategories(): List<CustomCategory> = readableDatabase.query("custom_categories", null,
         null, null, null, null, "direction ASC, rowid ASC").use { cursor -> buildList {
         while (cursor.moveToNext()) add(CustomCategory(cursor.getString(cursor.getColumnIndexOrThrow("name")),

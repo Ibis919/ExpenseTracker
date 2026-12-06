@@ -1,0 +1,5 @@
+{
+  "version": "0.14.9",
+  "notes": "摇一摇只记支出，转账和红包不再被当成收入。检查更新改为并行请求国内镜像，可在应用内直接下载安装。识别成功后的卡片可直接填写备注。",
+  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.9/JiYiBi-0.14.9-arm64.apk"
+}

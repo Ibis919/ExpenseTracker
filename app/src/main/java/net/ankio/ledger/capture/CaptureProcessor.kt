@@ -24,7 +24,10 @@ class CaptureProcessor(private val app: LedgerApp, private val client: OcrClient
         val prepared:(ByteArray)->Unit={ bytes -> taskId?.let { app.tasks.prepared(it,bytes);app.changed() } }
         val liveAt=taskId?.let(app.tasks::livePaymentAt)
         val expenseOnly=taskId?.let(app.tasks::automatic)?:false
-        return client.recognizePrepared(image,onPrepared=prepared,stillAllowed=guard,livePaymentAt=liveAt,expenseOnly=expenseOnly,origin=origin)
+        // Capture only files spending. A page that reads as income — your own transfer
+        // or red packet, which shows 支付成功 alongside 已存入零钱 — is refused instead
+        // of being booked with the wrong direction. Income stays a manual-entry choice.
+        return client.recognizePrepared(image,onPrepared=prepared,stillAllowed=guard,livePaymentAt=liveAt,expenseOnly=expenseOnly,origin=origin,skipIncome=true)
     }
 
     private fun recordedMessage(cents:Long?)=if(cents==null)"已记账" else "已记账 ¥${net.ankio.ledger.core.Money.display(cents)}"

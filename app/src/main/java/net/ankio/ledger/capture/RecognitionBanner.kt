@@ -35,6 +35,8 @@ class RecognitionBanner(private val service:Context) {
     @Volatile private var lastWindowType=0
     @Volatile private var lastFailure=""
     @Volatile private var delivery="not_shown"
+    /** True while the result card's note field holds focus, so expiry waits for the typist. */
+    @Volatile private var noteEditing=false
     internal val attached get()=view?.isAttachedToWindow==true
     fun diagnostics()=JSONObject().put("delivery",delivery).put("windowType",lastWindowType).put("lastFailure",lastFailure).put("attached",attached).put("accountPanelOpen",accountPanel.showing).put("liveUpdate",live.diagnostics())
     fun show(message:String,loading:Boolean=false,onRepair:(()->Unit)?=null,recordId:Long?=null) {
@@ -95,7 +97,12 @@ class RecognitionBanner(private val service:Context) {
     private fun scheduleResultExpiry(token:Int,duration:Long=5_000) {
         hide?.let(handler::removeCallbacks)
         resultDeadline=SystemClock.elapsedRealtime()+duration
-        hide=Runnable {if(generation.get()==token)removeNow()}.also {handler.postDelayed(it,duration)}
+        hide=Runnable {
+            if(generation.get()!=token)return@Runnable
+            // Typing a note must not be interrupted mid-word: the card stays until the
+            // field loses focus, then the ordinary countdown resumes.
+            if(noteEditing)scheduleResultExpiry(token) else removeNow()
+        }.also {handler.postDelayed(it,duration)}
     }
     private fun showResult(record:LedgerRecord,token:Int) {
         if(generation.get()!=token || view!=null)return
@@ -179,6 +186,37 @@ class RecognitionBanner(private val service:Context) {
             setTextColor(colors.ink);background=android.graphics.drawable.InsetDrawable(colors.background(if(colors.dark)0xff2c3632.toInt() else 0xfff2f6f7.toInt(),16),0,colors.dp(4),0,colors.dp(4));setPadding(colors.dp(8),0,colors.dp(8),0)
         }
         actions.addView(accountButton,LinearLayout.LayoutParams(-1,colors.dp(48)))
+        // A note field sits beside the account row: the moment right after a shake is when
+        // the reason for the payment is still known, and opening the ledger to type it is
+        // the step this replaces. Edits save on every keystroke, so closing the card
+        // never loses a half-typed note.
+        val note=android.widget.EditText(service).apply {
+            tag="result-note";hint="添加备注";textSize=13f
+            setTextColor(colors.ink);setHintTextColor(colors.secondary)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setPadding(colors.dp(8),0,colors.dp(8),0)
+            maxLines=1;imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            filters=arrayOf(android.text.InputFilter.LengthFilter(500))
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            contentDescription="这笔账单的备注"
+            if(record.note.isNotBlank())setText(record.note)
+            setOnFocusChangeListener { _,hasFocus ->
+                noteEditing=hasFocus
+                if(hasFocus) {hide?.let(handler::removeCallbacks);hide=null;resultDeadline=Long.MAX_VALUE}
+                else if(generation.get()==token && view!=null) scheduleResultExpiry(token)
+            }
+            addTextChangedListener(object:android.text.TextWatcher {
+                override fun afterTextChanged(editable:android.text.Editable?) {
+                    if(!current())return
+                    val value=editable?.toString().orEmpty()
+                    runCatching {service.ledger.store.setNote(record.id,record.uid,value);service.ledger.changed()}
+                }
+                override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){}
+            })
+        }
+        actions.addView(note,LinearLayout.LayoutParams(0,colors.dp(48),1f).apply { leftMargin=colors.dp(2) })
         val error=colors.text("",14).apply {tag="result-error";setTextColor(colors.error);visibility=View.GONE;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
         card.addView(actions,LinearLayout.LayoutParams(-1,-2))
         card.addView(error)
@@ -260,7 +298,7 @@ class RecognitionBanner(private val service:Context) {
         "权限" in message -> "权限不足，请检查设置"
         else -> message.replace("\n"," ").take(19)+"…"
     }
-    private fun clearOverlay() { hide?.let(handler::removeCallbacks);hide=null;accountPanel.close(false);view?.let { it.animate().cancel();try { windows.removeViewImmediate(it) } catch(_:Exception) {} };view=null;cardView=null }
+    private fun clearOverlay() { hide?.let(handler::removeCallbacks);hide=null;noteEditing=false;accountPanel.close(false);view?.let { it.animate().cancel();try { windows.removeViewImmediate(it) } catch(_:Exception) {} };view=null;cardView=null }
     fun removeNow() { generation.incrementAndGet();clearOverlay();live.cancel();nativeDelivery=false;resultIdentity=null;resultDeadline=0 }
     fun close() { val token=generation.incrementAndGet();handler.post { if(generation.get()==token)removeNow() } }
 }

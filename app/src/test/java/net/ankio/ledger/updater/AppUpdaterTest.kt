@@ -81,4 +81,46 @@ class AppUpdaterTest {
             assertTrue("$payload => $result", result is AppUpdater.Result.Failed)
         }
     }
+
+    /** The mirror file is the one jsDelivr serves; it must yield a usable release. */
+    @Test fun mirrorPayloadCarriesTheVersionNotesAndAsset() {
+        val found = AppUpdater.parseMirror(
+            """{"version":"0.14.8","notes":"移除报销","apkUrl":"https://cdn.example/JiYiBi-0.14.8-arm64.apk"}""",
+        )!!
+        assertEquals("0.14.8", found.versionName)
+        assertEquals("移除报销", found.notes)
+        assertEquals("https://cdn.example/JiYiBi-0.14.8-arm64.apk", found.apkUrl)
+        // The GitHub asset is kept so a mirror that answers the check but not the
+        // transfer still installs without sending the user to a browser.
+        assertEquals(
+            listOf("https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.8/JiYiBi-0.14.8-arm64.apk"),
+            found.fallbackApkUrls,
+        )
+    }
+
+    @Test fun unusableMirrorPayloadsAreIgnoredRatherThanFatal() {
+        for (payload in listOf(
+            """{"version":"nightly","apkUrl":"https://cdn.example/a.apk"}""",
+            """{"version":"0.14.8"}""",
+            """{"version":"0.14.8","apkUrl":"http://insecure.example/a.apk"}""",
+            """{"notes":"no version","apkUrl":"https://cdn.example/a.apk"}""",
+            "not json",
+            "",
+        )) {
+            assertNull(payload, AppUpdater.parseMirror(payload))
+        }
+    }
+
+    /** Three mirrors plus the API, so a blocked api.github.com is not a failed check. */
+    @Test fun everySourceIsQueriedInParallel() {
+        assertEquals(3, AppUpdater.RELEASE_MIRRORS.size)
+        assertTrue(AppUpdater.RELEASE_MIRRORS.all { it.startsWith("https://") && it.endsWith("/update-personal.json") })
+        // update.json belongs to the older com.ibis.expense package; serving it here
+        // would offer a build this app cannot install over itself.
+        assertTrue(AppUpdater.RELEASE_MIRRORS.none { it.endsWith("/update.json") })
+        // The jsDelivr entry points this project has used since 0.9.1.
+        assertTrue(AppUpdater.RELEASE_MIRRORS.any { it.contains("cdn.jsdelivr.net") })
+        assertTrue(AppUpdater.RELEASE_MIRRORS.any { it.contains("fastly.jsdelivr.net") })
+        assertTrue(AppUpdater.RELEASE_MIRRORS.any { it.contains("gcore.jsdelivr.net") })
+    }
 }

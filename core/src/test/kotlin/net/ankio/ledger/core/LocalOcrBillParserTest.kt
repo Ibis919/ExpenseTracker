@@ -171,8 +171,42 @@ class LocalOcrBillParserTest {
     }
     private val now = LocalDateTime.of(2026, 10, 18, 12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     private fun line(text: String, x: Int, y: Int, w: Int = 360, h: Int = 36) = LocalOcrLine(text, x, y, x + w, y + h)
-    private fun parse(vararg text: String, live: Boolean = false, expenseOnly: Boolean = false, origin: String = "com.tencent.mm") =
-        LocalOcrBillParser.parse(text.map(::LocalOcrLine), 0, 0, now, if (live) now else null, expenseOnly, origin)
+    private fun parse(vararg text: String, live: Boolean = false, expenseOnly: Boolean = false, origin: String = "com.tencent.mm",
+        skipIncome: Boolean = false) =
+        LocalOcrBillParser.parse(text.map(::LocalOcrLine), 0, 0, now, if (live) now else null, expenseOnly, origin, skipIncome)
+
+    /**
+     * Sending money to someone shows 支付成功 on the same detail page as 已存入零钱 /
+     * 对方已收款, which used to be read as incoming money.
+     */
+    @Test fun outgoingTransferAndRedPacketAreExpensesNotIncome() {
+        val transfer = parse("转账给 合成收款人", "支付成功", "转账金额：88.00元",
+            "已存入零钱", "交易时间：2026年10月17日 12:00:00")!!
+        assertEquals(Direction.EXPENSE, transfer.direction)
+        assertEquals(8800L, transfer.amountCents)
+
+        val redPacket = parse("红包", "支付成功", "¥66.00", "已存入对方零钱",
+            "商户名称：合成收款人", "交易时间：2026年10月17日 12:00:00")!!
+        assertEquals(Direction.EXPENSE, redPacket.direction)
+        assertEquals(6600L, redPacket.amountCents)
+    }
+
+    /** The incoming counterpart must stay income: it never says 转账给 or 已存入零钱. */
+    @Test fun receivedMoneyStaysIncome() {
+        val received = parse("收入", "收款成功", "收款金额：88.00元", "付款方：合成付款人",
+            "交易时间：2026年10月17日 12:00:00")!!
+        assertEquals(Direction.INCOME, received.direction)
+    }
+
+    /** Capture only books spending; the expense amount paths must keep working. */
+    @Test fun skipIncomeRefusesIncomeButKeepsExpenseAmounts() {
+        assertNull(parse("收入", "收款成功", "收款金额：88.00元", "付款方：合成付款人",
+            "交易时间：2026年10月17日 12:00:00", skipIncome = true))
+        val expense = parse("支付成功", "付款金额：18.00元", "商户名称：合成商户",
+            "交易时间：2026年10月17日 12:00:00", skipIncome = true)!!
+        assertEquals(Direction.EXPENSE, expense.direction)
+        assertEquals(1800L, expense.amountCents)
+    }
 
     @Test fun shuffledWechatOcrBlocksAreJoinedByRowsAndLargeHeaderWinsOverBalance() {
         val result = LocalOcrBillParser.parse(listOf(

@@ -24,7 +24,7 @@ class PendingReceiptRecognitionTest {
         val bill=ParsedBill(1,Direction.EXPENSE,"合成收款人","转账",now,null,true,"",true)
         var text="转账成功\n待合成收款人确认收款\n转账金额：¥0.01"
         // Even a recognizer returning a plausible bill must not bypass the acceptance policy.
-        val client=OcrClient(app,RecognitionBackend {_,_,_,_,_,_->RecognitionResult(text,bill)})
+        val client=OcrClient(app,RecognitionBackend {_,_,_,_,_,_,_->RecognitionResult(text,bill)})
         val processor=CaptureProcessor(app,client)
         try {
             for(source in listOf(Source.OCR,Source.IMAGE)) {

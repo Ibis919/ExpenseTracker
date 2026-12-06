@@ -34,7 +34,7 @@ object SyntheticRecognition {
         private val localTimeMinutes = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm").withResolverStyle(ResolverStyle.STRICT)
 
         /** Parsing never converts a malformed amount/date/direction into a posted transaction. */
-        fun parseRecognition(text: String, receivedAt: Long = System.currentTimeMillis(), imageWidth:Int=0,imageHeight:Int=0,livePaymentAt:Long?=null,expenseOnly:Boolean=false): RecognitionResult {
+        fun parseRecognition(text: String, receivedAt: Long = System.currentTimeMillis(), imageWidth:Int=0,imageHeight:Int=0,livePaymentAt:Long?=null,expenseOnly:Boolean=false,skipIncome:Boolean=false): RecognitionResult {
             val json = objectFromText(text)
             val isBill = json.opt("is_bill") as? Boolean ?: throw RecognitionException("模型结果缺少账单判断，请重试或更换模型")
             val raw = (json.opt("raw_text") as? String).orEmpty().take(16_384)
@@ -61,6 +61,7 @@ object SyntheticRecognition {
             val direction = if(namedRecipientReceipt(raw,merchant) || senderPaid)Direction.EXPENSE
                 else when (json.opt("direction")) { "expense" -> Direction.EXPENSE; "income" -> Direction.INCOME; null,JSONObject.NULL,"" -> if(!expenseOnly)Direction.EXPENSE else null; else -> null }
             if(expenseOnly && direction==Direction.INCOME)return RecognitionResult(raw,null)
+            if(skipIncome && direction==Direction.INCOME)return RecognitionResult(raw,null)
             if (direction == null) reasons += "收支方向不明确"
             if (extractedMerchant.isNotEmpty() && !compact(raw).contains(compact(extractedMerchant))) reasons += "交易对象需核对原文"
             val category = field(json, "category", 32).ifBlank { "其他" }
