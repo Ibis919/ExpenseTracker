@@ -1,5 +1,5 @@
 {
-  "version": "0.14.13",
-  "notes": "检查更新不再显示过期的版本：改为先读取实时的版本列表，再按具体版本号取配置，新版本发布后立刻可见。",
-  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.13/JiYiBi-0.14.13-arm64.apk"
+  "version": "0.14.14",
+  "notes": "检查更新彻底改准：改用 GitHub 发布订阅源获取最新版本号（发布后几秒内可见），再按具体版本号取更新说明，不再受 CDN 缓存影响。",
+  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.14/JiYiBi-0.14.14-arm64.apk"
 }

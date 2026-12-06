@@ -78,26 +78,38 @@ class AppUpdater(
     }
 
     /**
-     * The accurate mirror path, in two steps: list the published versions, then read the
-     * config at an explicit `@v<tag>` path.
+     * The accurate mirror path, in two steps: learn the newest published tag, then read
+     * the config at an explicit `@v<tag>` path.
      *
-     * The plain `@latest` / `@main` paths are served from a pointer that jsDelivr caches
-     * for hours — measured still returning the previous release long after a new tag
-     * existed, which is exactly how a user ended up being told 0.14.11 was current when
-     * 0.14.12 had shipped. Neither half of this path is cached: the version listing is
-     * generated per request, and an explicit tag is immutable.
+     * The plain `@latest` / `@main` paths come from a pointer jsDelivr caches for hours —
+     * measured still returning the previous release long after a new tag existed, which
+     * is exactly how a user was told 0.14.11 was current when 0.14.13 had shipped.
+     *
+     * The version listing is *less* stale than that pointer but not instant either:
+     * measured 30 s after a release it still named the previous tag. The release feed
+     * ([fetchAtomRelease]) answered with the new tag within seconds, so it supplies the
+     * tag and this path supplies the payload, whose explicit-tag URL was already serving
+     * the new file at that moment.
      */
-    private suspend fun fetchTaggedRelease(): Release? = try {
-        val newest = newestPublishedTag() ?: return null
-        val url = "$JSDELIVR_ROOT/Ibis919/ExpenseTracker@v$newest/update-personal.json"
+    private suspend fun fetchTaggedRelease(): Release? =
+        newestPublishedTag()?.let { taggedRelease(it) }
+
+    /**
+     * The payload for one known tag, read at an explicit `@v<tag>` path. Measured
+     * immediately after a release: the pointer refs still served the previous version
+     * while this path already served the new one, so the tag name only has to come from
+     * somewhere live.
+     */
+    private suspend fun taggedRelease(tag: String): Release? = try {
+        val url = "$JSDELIVR_ROOT/Ibis919/ExpenseTracker@v$tag/update-personal.json"
         val body = request(url, MIRROR_READ_TIMEOUT_MS) { conn ->
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         }
         // Trust the payload's own version, but never let it claim something older than the
         // tag that produced it: the tag is what the release page actually published.
         parseMirror(body)?.let { release ->
-            if (versionCode(release.versionName) >= versionCode(newest)) release
-            else release.copy(versionName = newest)
+            if (versionCode(release.versionName) >= versionCode(tag)) release
+            else release.copy(versionName = tag)
         }
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -116,7 +128,10 @@ class AppUpdater(
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         }
         val newest = pickNewestTag(body) ?: return null
-        Release(newest, "", githubAssetUrl(newest), emptyList())
+        // The feed answers within seconds of a release, unlike the CDN listings, so it is
+        // the freshest source for the tag. Fill in the notes and asset from the explicit
+        // tag path when that is reachable, and fall back to the asset naming rule if not.
+        taggedRelease(newest) ?: Release(newest, "", githubAssetUrl(newest), emptyList())
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
