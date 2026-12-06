@@ -145,8 +145,16 @@ class AppUpdater(
                             currentCoroutineContext().ensureActive()
                             output.write(buffer, 0, count)
                             written += count
+                            // 100 means the file is complete, so it is only reported once the
+                            // temp file has been finalised. Showing it here made a transfer
+                            // that had actually finished look stuck: the loop was still
+                            // waiting for the stream to end, and a keep-alive response that
+                            // never closes held it until the read timeout.
                             if (declared > 0) {
-                                onProgress((written * 100 / declared).toInt().coerceIn(0, 100))
+                                onProgress((written * 100 / declared).toInt().coerceIn(0, 99))
+                                // Content-Length is authoritative for our own asset, so stop
+                                // reading instead of waiting for an EOF that may never come.
+                                if (written >= declared) break
                             }
                         }
                     }
@@ -185,10 +193,23 @@ class AppUpdater(
     fun canInstall(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
 
-    fun installPermissionIntent(): Intent = Intent(
-        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-        Uri.parse("package:${context.packageName}"),
+    /**
+     * Where to send the user to grant 「安装未知应用」. The per-app page is not present on
+     * every vendor ROM (MIUI/HyperOS in particular), and an intent that cannot resolve
+     * throws, which used to leave the sheet on a download-looking state with no visible
+     * next step. The caller tries these in order.
+     */
+    fun installPermissionIntents(): List<Intent> = listOf(
+        Intent(
+            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}"),
+        ),
+        Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
+        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")),
     )
+
+    fun installPermissionIntent(): Intent = installPermissionIntents().first()
 
     /** Opens the installer through the provider that exposes only cache/updates. */
     fun install(apk: File) {

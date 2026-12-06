@@ -1,5 +1,10 @@
 package net.ankio.ledger.updater
 
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -108,6 +113,64 @@ class AppUpdaterTest {
             "",
         )) {
             assertNull(payload, AppUpdater.parseMirror(payload))
+        }
+    }
+
+    /** A vendor ROM without the per-app page must still land on a settings screen. */
+    @Test fun aPermissionGrantThatNeedsTheFullListStillOpensSomething() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val updater = AppUpdater(context, "0.14.11")
+        val intents = updater.installPermissionIntents()
+        assertEquals(3, intents.size)
+        // The per-app page first: it is the one that actually shows this app's switch.
+        assertEquals(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, intents[0].action)
+        assertEquals("package:${context.packageName}", intents[0].data.toString())
+        assertEquals(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, intents[1].action)
+        assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intents[2].action)
+        assertEquals(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, updater.installPermissionIntent().action)
+    }
+
+    /**
+     * Completion is decided by the declared byte count, not by the server closing the
+     * connection. A response that keeps its socket open after the last byte used to leave
+     * the download sitting at 100% with nothing to tap.
+     */
+    @Test fun aTransferFinishesAtTheDeclaredLengthWithoutWaitingForTheConnectionToClose() {
+        val payload = ByteArray(96 * 1024) { (it % 251).toByte() }
+        // A hand-written HTTP response so the socket can stay open after the last byte:
+        // that is the shape a stalled keep-alive connection takes in the field.
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            runCatching {
+                server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    val out = socket.getOutputStream()
+                    out.write(("HTTP/1.1 200 OK\r\nContent-Length: ${payload.size}\r\n" +
+                        "Content-Type: application/octet-stream\r\n\r\n").toByteArray())
+                    out.write(payload); out.flush()
+                    Thread.sleep(20_000)
+                }
+            }
+        }
+        try {
+            val updater = AppUpdater(org.robolectric.RuntimeEnvironment.getApplication(), "0.14.11")
+            val url = "http://127.0.0.1:${server.localPort}/apk"
+            val progress = mutableListOf<Int>()
+            val file = runBlocking {
+                withTimeout(8_000) {
+                    updater.download(AppUpdater.Release("0.14.11", "", url), { progress += it })
+                }
+            }
+            assertEquals(payload.size.toLong(), file.length())
+            assertEquals(payload.toList(), file.readBytes().toList())
+            // 100 is only reachable once the temp file has been finalised.
+            assertEquals(100, progress.last())
+        } finally {
+            server.close()
         }
     }
 

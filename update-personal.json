@@ -1,5 +1,5 @@
 {
-  "version": "0.14.11",
-  "notes": "修好给别人转账的识别：转账成功后账单页只写「名字已收款」时，现在会正确记为支出。识别失败的提示会说明真正原因。检查更新的镜像改为跟随最新版本，新版本发布后立即能看到。",
-  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.11/JiYiBi-0.14.11-arm64.apk"
+  "version": "0.14.12",
+  "notes": "修好应用内检查更新装不上：补上「安装未知应用」权限，下载完成后能正常拉起系统安装器；已下载的安装包不再重复下载。",
+  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.12/JiYiBi-0.14.12-arm64.apk"
 }

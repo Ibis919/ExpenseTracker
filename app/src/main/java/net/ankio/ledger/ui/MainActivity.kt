@@ -610,29 +610,45 @@ class MainActivity : Activity() {
         sheet.action("关闭",true) { sheet.dismiss() }
         fun offerInstall(file:java.io.File) {
             if(updater.canInstall()) {
+                ledger.executionLog.event("update","install","launch",org.json.JSONObject().put("bytes",file.length()))
                 runCatching { updater.install(file) }
-                    .onFailure { Toast.makeText(this@MainActivity,"无法打开安装器，请到「账单与备份」保存安装包后手动安装",Toast.LENGTH_LONG).show() }
+                    .onFailure {
+                        ledger.executionLog.event("update","install","launch_failed",org.json.JSONObject().put("errorType",it.javaClass.simpleName))
+                        Toast.makeText(this@MainActivity,"无法打开安装器，请到「账单与备份」保存安装包后手动安装",Toast.LENGTH_LONG).show()
+                    }
             } else {
-                install.isEnabled=true; install.text="已下载 ${file.length()/1024/1024} MB · 点此安装"
-                Toast.makeText(this@MainActivity,"请允许 记一笔 安装未知应用，返回后点「点此安装」",Toast.LENGTH_LONG).show()
-                runCatching { startActivity(updater.installPermissionIntent()) }
-                    .onFailure { message("请在系统设置中允许安装未知应用") }
+                // Name the state the button is actually in: tapping it now grants the
+                // permission and installs the file already on disk, it does not re-download.
+                ledger.executionLog.event("update","install","no_permission",org.json.JSONObject().put("bytes",file.length()))
+                install.isEnabled=true; install.text="已下载 ${file.length()/1024/1024} MB · 点此授权安装"
+                Toast.makeText(this@MainActivity,"请允许 记一笔 安装未知应用，返回后点「点此授权安装」",Toast.LENGTH_LONG).show()
+                // The per-app page is missing on some vendor ROMs; fall through to the
+                // generic list and then to this app's own settings rather than dead-ending.
+                val opened=updater.installPermissionIntents().any { intent -> runCatching { startActivity(intent) }.isSuccess }
+                if(!opened) message("请在系统设置 → 应用 → 记一笔 中允许「安装未知应用」，返回后点「点此授权安装」")
             }
         }
         install.setOnClickListener {
             if(downloading)return@setOnClickListener
-            val found = release
-            if(found==null) { updater.downloadedApk()?.let(::offerInstall); return@setOnClickListener }
+            // A finished download installs directly. Re-downloading 22 MB because the
+            // permission round trip dropped `release` is what made this look stuck.
+            updater.downloadedApk()?.let { offerInstall(it); return@setOnClickListener }
+            val found = release ?: return@setOnClickListener
             downloading=true; install.isEnabled=false; install.text="正在下载…"
             task=uiScope.launch {
                 try {
                     val file=updater.download(found) { percent ->
                         runOnUiThread { if(!isFinishing&&!isDestroyed)install.text="正在下载 $percent%" }
                     }
+                    ledger.executionLog.event("update","download","complete",org.json.JSONObject().put("bytes",file.length()))
                     install.text="下载完成"; offerInstall(file)
-                } catch(cancelled:CancellationException) { throw cancelled }
+                } catch(cancelled:CancellationException) {
+                    install.text="下载已取消，点此重试"; install.isEnabled=true; throw cancelled
+                }
                 catch(error:Exception) {
                     // download() already deleted its temporary file.
+                    ledger.executionLog.event("update","download","failed",org.json.JSONObject()
+                        .put("errorType",error.javaClass.simpleName).put("message",error.message?.take(160).orEmpty()))
                     install.text="下载失败，点此重试"; install.isEnabled=true
                     message(error.message?.takeIf { it.isNotBlank() } ?: "下载失败，可稍后重试")
                 } finally { downloading=false }
