@@ -240,10 +240,15 @@ class AppUpdater(
 
         /**
          * The three jsDelivr entry points this project has used since 0.9.1, resolved at
-         * `@latest` rather than a branch. A branch ref is cached for many hours, so a
-         * fresh release stayed invisible; `@latest` follows the newest release tag, and
-         * `update-personal.json` is committed before each tag, so it is current the moment
-         * the tag exists. api.github.com is asked in parallel and is not a prerequisite.
+         * `@latest` rather than a branch: a branch ref is cached for many hours, and was
+         * measured still serving the previous release long after a new one shipped.
+         * `@latest` tracks the newest release tag and is the fresher of the two.
+         *
+         * It is not instant, though. Measured after publishing a release, `@latest` still
+         * answered with the previous version nine minutes later, while an explicit
+         * `@<tag>` path answered immediately. So these mirrors are a fallback for a
+         * connection that cannot reach api.github.com at all — not a freshness guarantee.
+         * The API is asked in the same race and wins whenever it is reachable.
          *
          * This reads `update-personal.json`, not `update.json`: the latter is the update
          * channel of the older `com.ibis.expense` package and still points at 0.13.0, so
