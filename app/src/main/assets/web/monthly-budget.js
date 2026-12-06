@@ -17,11 +17,13 @@ window.MonthlyBudget=(()=>{
   const wechat=Math.max(0,Number(channels&&channels.wechat)||0),alipay=Math.max(0,Number(channels&&channels.alipay)||0);
   control.querySelector('.budget-wechat').textContent=money(wechat);
   control.querySelector('.budget-alipay').textContent=money(alipay);
-  // Row 3: (limit - spent) / remaining days of this month, where today still counts.
+  // Row 3: (limit - spent) divided over the days of the month that have not been
+  // spent yet. Today is already part of the month's expense, so it does not count;
+  // a future or past month keeps its full length for browsing.
   const daily=control.querySelector('.budget-daily');
   if(!cents)daily.textContent='未设置限额';
   else if(over)daily.textContent='本月已超支，日均可用 ¥ 0.00';
-  else daily.textContent=`日均可用 ¥ ${((cents-used)/remainingDays()).toFixed(2)}`;
+  else daily.textContent=`日均可用 ¥ ${money(Math.floor((cents-used)/remainingDays()))}`;
   const meter=control.querySelector('.budget-meter');meter.hidden=!cents;
   meter.setAttribute('aria-valuemax',String(cents||1));meter.setAttribute('aria-valuenow',String(Math.min(used,cents)));
   meter.setAttribute('aria-label',cents?`月限额已用 ${(ratio*100).toFixed(0)}%，${over?'已超支':'剩余'+money(cents-used)+'元'}`:'未设置月限额');
@@ -37,16 +39,17 @@ window.MonthlyBudget=(()=>{
   animation.onfinish=()=>{seen.set(key,target);animation=null;animationKey=''};
  }
  function stop(){if(animation){animation.cancel();animation=null}animationKey=''}
- // Days left in the month of the selected scope; a past month has none left, so it falls back to its length.
+ // Days left in the month of the selected scope, excluding today: whatever was
+ // spent today is already inside `used`, so today gets no fresh allowance.
  function remainingDays(){
   const [year,month]=String(latest&&latest.scope||'').split('-').map(Number);
   const now=new Date();
-  if(!Number.isSafeInteger(year)||!Number.isSafeInteger(month))return Math.max(1,new Date(now.getFullYear(),now.getMonth()+1,0).getDate()-now.getDate()+1);
+  if(!Number.isSafeInteger(year)||!Number.isSafeInteger(month))return Math.max(1,new Date(now.getFullYear(),now.getMonth()+1,0).getDate()-now.getDate());
   const length=new Date(year,month,0).getDate();
   const today=now.getFullYear()*12+now.getMonth(),picked=year*12+(month-1);
   if(picked<today)return length;
   if(picked>today)return length;
-  return Math.max(1,length-now.getDate()+1);
+  return Math.max(1,length-now.getDate());
  }
  function open(){if(latest)render(latest.expense,latest.income,latest.scope,latest.channels)}
  function edit(){

@@ -109,6 +109,11 @@ class LedgerReadView(private val store:LedgerStore) {
         val days=JSONArray();store.readableDatabase.rawQuery("SELECT strftime('%d',occurred_at/1000,'unixepoch','localtime'),direction,SUM($amount) FROM records r WHERE state='POSTED' AND occurred_at>=? AND occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$scope$statisticalScope GROUP BY 1,2 ORDER BY 1",arrayOf(w.start.toString(),w.end.toString())).use { c ->
             while(c.moveToNext())days.put(JSONObject().put("day",c.getString(0).toInt()).put("direction",c.getString(1)).put("amount",c.getLong(2)))
         };result.put("days",days)
+        // Per-day expense split by the same payment-provider rule as the month totals,
+        // so the home timeline can show each day's WeChat/Alipay amounts without recomputing.
+        val dayChannels=JSONArray();store.readableDatabase.rawQuery("SELECT strftime('%d',occurred_at/1000,'unixepoch','localtime') AS day,$paymentProviderSql,COALESCE(SUM($amount),0) FROM records r WHERE state='POSTED' AND (r.direction IS NULL OR r.direction!='INCOME') AND occurred_at>=? AND occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$scope GROUP BY day,2 ORDER BY day",arrayOf(w.start.toString(),w.end.toString())).use { c ->
+            while(c.moveToNext())dayChannels.put(JSONObject().put("day",c.getString(0).toInt()).put("channel",if(c.isNull(1))"" else c.getString(1)).put("amount",c.getLong(2)))
+        };result.put("dayChannels",dayChannels)
         result.put("postedCount",store.readableDatabase.rawQuery("SELECT COUNT(*) FROM records r WHERE state='POSTED' AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$scope",null).use { it.moveToFirst();it.getInt(0) })
         return result
     }

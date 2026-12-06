@@ -144,6 +144,45 @@ class ScreenshotStorageHostTest {
         assertEquals(0,ledger.all().size)
     }
 
+    @Test fun dailyChannelsSplitExpenseByPaymentChannelPerDay() {
+        ledger.all().forEach { ledger.delete(it.id) }
+        val calendar=java.util.Calendar.getInstance().apply { timeInMillis=now }
+        val todayDay=calendar.get(java.util.Calendar.DAY_OF_MONTH)
+        calendar.add(java.util.Calendar.DAY_OF_MONTH,-1)
+        val yesterday=calendar.timeInMillis
+        val month=java.text.SimpleDateFormat("yyyy-MM",java.util.Locale.US).format(java.util.Date(now))
+        fun spend(origin:String,text:String,cents:Long,at:Long):Long =
+            (ledger.ingest(Capture(Source.OCR,origin,text,at),
+                ParsedBill(cents,Direction.EXPENSE,"测试商户","购物",at,"t-${UUID.randomUUID()}",true,"",true),
+                screenshot=byteArrayOf(1)) as IngestResult.Saved).record.id
+        val ids=longArrayOf(
+            spend("wechat:com.tencent.mm","synthetic wechat",1_234,now),
+            spend("alipay:com.eg.android.AlipayGphone","synthetic alipay",500,now),
+            spend("wechat:com.tencent.mm","synthetic wechat",7_700,yesterday))
+        val summary=LedgerReadView(ledger).summary(month)
+        val channels=summary.getJSONArray("dayChannels")
+        fun amountFor(day:Int,channel:String):Long {
+            for(i in 0 until channels.length()){
+                val row=channels.getJSONObject(i)
+                if(row.getInt("day")==day&&row.getString("channel")==channel)return row.getLong("amount")
+            }
+            return 0L
+        }
+        assertEquals(1_234L,amountFor(todayDay,"wechat"))
+        assertEquals(500L,amountFor(todayDay,"alipay"))
+        assertEquals(7_700L,amountFor(todayDay-1,"wechat"))
+        // Days without a channel entry must not fabricate one.
+        assertEquals(0L,amountFor(todayDay-1,"alipay"))
+        // Income never leaks into the expense split.
+        val income=ledger.ingest(Capture(Source.OCR,"wechat:com.tencent.mm","synthetic income",now),
+            ParsedBill(9_900L,Direction.INCOME,"测试商户","收入",now,"t-${UUID.randomUUID()}",true,"",true),
+            screenshot=byteArrayOf(1)) as IngestResult.Saved
+        assertEquals(1_234L,amountFor(todayDay,"wechat"))
+        ids.forEach { ledger.delete(it) }
+        ledger.delete(income.record.id)
+        assertEquals(0,ledger.all().size)
+    }
+
     @Test fun anAccountOnTheBillDecidesTheChannelEvenForManualEntries() {
         ledger.all().forEach { ledger.delete(it.id) }
         val wechat=ledger.saveAccount(LedgerAccount(name="微信钱包",amountCents=0,kind="wechat"))

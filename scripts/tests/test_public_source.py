@@ -15,6 +15,8 @@ class PublicSourceTest(unittest.TestCase):
                      '.github/workflows/android.yml', 'tools/ui-checks/package-lock.json', 'update.json',
                      'docs/personal-migration.md', 'docs/releases/v0.14.1.md', 'docs/releases/v0.14.2.md',
                      'docs/releases/v0.14.3.md', 'docs/upgrade-without-data-loss.md',
+                     'docs/releases/v0.14.4.md', 'docs/releases/v0.14.5.md',
+                     'docs/releases/v0.14.6.md',
                      'app/src/main/assets/policies/privacy.txt', 'app/src/main/assets/policies/terms.txt']:
             self.assertTrue(MODULE.publishable(name), name)
 
