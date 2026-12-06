@@ -252,12 +252,18 @@ open class ScreenCaptureService:AccessibilityService() {
                 if(!allowed())throw CancellationException()
                 val target=currentTarget(pkg,page?.windowId)
                     ?:throw RecognitionException("页面正在切换，未获取本次截图，可打开账单详情摇一摇补录")
-                // A screenshot may NEVER be used as the probe that decides whether a page
-                // contains a password. Unknown/unreadable shared containers fail closed.
+                // Automatic capture may NEVER use a screenshot as the probe that decides
+                // whether a page contains a password: unreadable containers fail closed.
+                // An explicit shake is different — the user is authorising this frame, and
+                // WeChat withholds its whole WebView tree from every accessibility service,
+                // so [manualShakeAuthorizesCapture] lets the shake itself authorise a page
+                // that exposed nothing readable, while a readable page must still pass the
+                // password/confirm-payment checks.
                 val manual=if(automatic)null else paymentMonitor.manualCheck(pkg,target.id)
                 if(manual?.value?.let(net.ankio.ledger.core.CapturePrivacy::sensitive)==true)
                     throw PrivacyBlocked("支付验证页，暂不截图")
-                val safe=if(automatic)paymentMonitor.confirms(page!!) else manual?.value?.let(net.ankio.ledger.core.CapturePrivacy::manualAllowed)==true
+                val safe=if(automatic)paymentMonitor.confirms(page!!)
+                    else manual?.value?.let(net.ankio.ledger.core.CapturePrivacy::manualShakeAuthorizesCapture)==true
                 if(!safe || !allowed() || currentTarget(pkg,target.id)==null)throw PrivacyBlocked()
                 task=ledger.tasks.create(Source.OCR,if(automatic)"payment_auto:$pkg" else "shake:$pkg")
                 if(automatic)ledger.tasks.diagnose(task,"payment_identity","payment_page:$paymentBoot:${page!!.eventIdentity}")

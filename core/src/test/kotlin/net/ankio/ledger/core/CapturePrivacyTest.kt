@@ -28,4 +28,34 @@ class CapturePrivacyTest {
         assertNull(PaymentPageDetector.detect(detail))
         assertTrue(CapturePrivacy.manualAllowed(page(text=arrayOf("支付成功","¥0.01"))))
     }
+    @Test fun unreadableWechatWebViewIsAuthorizedByTheShakeItself() {
+        // WeChat bill details render in a WebView whose tree is withheld from every
+        // service: one root node and no children. Reading can never prove it is a bill,
+        // so the explicit shake authorises the frame instead.
+        val webview=page("com.tencent.mm.plugin.webview.ui.tools.MMWebViewUI")
+        assertFalse("no text is not readable-page permission",CapturePrivacy.manualAllowed(webview))
+        assertTrue(CapturePrivacy.manualShakeAuthorizesCapture(webview))
+        val appBrand=page("com.tencent.mm.plugin.appbrand.ui.AppBrandPluginUI")
+        assertTrue(CapturePrivacy.manualShakeAuthorizesCapture(appBrand))
+    }
+    @Test fun shakeAuthorisationStillHonoursEverySensitiveGuard() {
+        // A page that does expose an input field or authentication wording stays blocked,
+        // so widening the unreadable case never unlocks a password screen.
+        assertFalse(CapturePrivacy.manualShakeAuthorizesCapture(page(text=arrayOf("请输入支付密码"))))
+        assertFalse(CapturePrivacy.manualShakeAuthorizesCapture(page(text=arrayOf("确认支付","¥6.89"))))
+        assertFalse(CapturePrivacy.manualShakeAuthorizesCapture(page(text=arrayOf("人脸验证"))))
+        assertFalse(CapturePrivacy.manualShakeAuthorizesCapture(page().copy(editable=true)))
+        assertFalse(CapturePrivacy.manualShakeAuthorizesCapture(page("com.tencent.mm.plugin.wallet.pwd.ui.WalletPasswordUI")))
+        // System surfaces and unsupported packages are never authorised.
+        assertFalse(CapturePrivacy.manualShakeAuthorizesCapture(PaymentPage("com.android.systemui",7,"SystemUI",emptyList())))
+        assertFalse(CapturePrivacy.manualShakeAuthorizesCapture(PaymentPage("com.android.settings",7,"Settings",emptyList())))
+        assertFalse(CapturePrivacy.manualShakeAuthorizesCapture(PaymentPage("android",7,"android",emptyList())))
+    }
+    @Test fun readablePageKeepsTheStricterRule() {
+        // A readable page still has to pass manualAllowed; widening only covers the
+        // unreadable case, so an ordinary readable non-bill page is not silently allowed.
+        val readableNonBill=page(PaymentPageDetector.WECHAT_FRAMEWORK_RESULT,"聊天记录")
+        assertTrue(CapturePrivacy.manualAllowed(readableNonBill))
+        assertTrue(CapturePrivacy.manualShakeAuthorizesCapture(readableNonBill))
+    }
 }

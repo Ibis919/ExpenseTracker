@@ -207,6 +207,35 @@ class ScreenshotStorageHostTest {
         ledger.all().forEach { ledger.delete(it.id) }
     }
 
+    @Test fun aCapturedBillLandsOnItsOwnChannelDefaultAccount() {
+        ledger.all().forEach { ledger.delete(it.id) }
+        val wechat=ledger.saveAccount(LedgerAccount(name="微信钱包",amountCents=0,kind="wechat"))
+        val alipay=ledger.saveAccount(LedgerAccount(name="支付宝钱包",amountCents=0,kind="alipay"))
+        // The generic default is deliberately a third account, so a lost channel shows up.
+        val cash=ledger.saveAccount(LedgerAccount(name="现金",amountCents=0,kind="cash"))
+        ledger.setDefaultAccount(cash.uid)
+        ledger.setChannelDefaultAccount("wechat",wechat.uid)
+        ledger.setChannelDefaultAccount("alipay",alipay.uid)
+        // Captured origins carry a task prefix, never a bare package name.
+        fun captured(origin:String,cents:Long):Long =
+            (ledger.ingest(Capture(Source.OCR,origin,"synthetic",now),
+                ParsedBill(cents,Direction.EXPENSE,"测试商户","购物",now,"t-${UUID.randomUUID()}",true,"",true),
+                screenshot=byteArrayOf(1)) as IngestResult.Saved).record.id
+        val wechatRecord=captured("shake:${PaymentApps.WECHAT}",1_200)
+        val alipayRecord=captured("shake:${PaymentApps.ALIPAY}",900)
+        val autoRecord=captured("payment_auto:${PaymentApps.ALIPAY}",300)
+        assertEquals(wechat.uid,ledger.get(wechatRecord)!!.accountUid)
+        assertEquals(alipay.uid,ledger.get(alipayRecord)!!.accountUid)
+        assertEquals(alipay.uid,ledger.get(autoRecord)!!.accountUid)
+        // Balances follow the account, so a misattributed row would also corrupt them.
+        val balances=ledger.accounts().associate { it.uid to it.amountCents }
+        assertEquals(-1_200L,balances[wechat.uid])
+        assertEquals(-1_200L,balances[alipay.uid])
+        assertEquals(0L,balances[cash.uid])
+        ledger.accounts().forEach { ledger.deleteAccount(it.id) }
+        ledger.all().forEach { ledger.delete(it.id) }
+    }
+
     @Test fun backupsRestoreDedupWithoutPixels() {
         val bytes = byteArrayOf(9,3,7)
         val payment = bill(bytes)

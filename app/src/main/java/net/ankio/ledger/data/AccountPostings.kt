@@ -84,9 +84,16 @@ internal object AccountPostings {
         }
         var uid=stored.uid
         if(uid==null && assignDefault && stored.state==RecordState.POSTED.name) {
-            val channel=if(stored.source==Source.MANUAL.name)null else when(stored.origin) {
-                PaymentApps.WECHAT -> "wechat"
-                PaymentApps.ALIPAY -> "alipay"
+            // Captured origins carry a task prefix ("shake:com.tencent.mm",
+            // "payment_auto:com.eg.android.AlipayGphone"), so the channel must be
+            // matched by containment; an exact comparison would drop every OCR row
+            // onto the generic default account and misattribute the monthly split.
+            val origin=(stored.origin ?: "").lowercase()
+            val channel=if(stored.source==Source.MANUAL.name)null else when {
+                origin.contains(PaymentApps.WECHAT.lowercase())->"wechat"
+                origin.contains(PaymentApps.ALIPAY.lowercase())->"alipay"
+                origin=="微信"||origin=="微信支付"->"wechat"
+                origin=="支付宝"->"alipay"
                 else -> null
             }
             uid=defaultUid(db,channel)
