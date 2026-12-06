@@ -10,6 +10,7 @@ import net.ankio.ledger.core.ParsedBill
 import net.ankio.ledger.core.RecordState
 import net.ankio.ledger.core.Source
 import net.ankio.ledger.core.PaymentApps
+import net.ankio.ledger.data.BillCategories
 import net.ankio.ledger.data.BillTags
 import net.ankio.ledger.data.LedgerRecord
 import net.ankio.ledger.data.LedgerAccount
@@ -188,11 +189,16 @@ class LedgerWebBridge(private val activity: MainActivity) {
                 .put("isAlipayDefault",channelDefaults["alipay"]==account.uid))
         }
         val custom = JSONObject()
+        val builtIn = JSONObject()
         val categories = app.store.customCategories()
         Direction.entries.forEach { direction ->
+            val key = if (direction == Direction.EXPENSE) "expense" else "income"
             val names = JSONArray()
             categories.filter { it.direction == direction }.forEach { names.put(it.name) }
-            custom.put(if (direction == Direction.EXPENSE) "expense" else "income", names)
+            custom.put(key, names)
+            builtIn.put(key, JSONArray().apply {
+                BillCategories.builtIn(direction).forEach { (name, icon) -> put(JSONArray().put(name).put(icon)) }
+            })
         }
         val applications=JSONArray()
         val selectedPackages=app.channels.selectedAutoPackages()
@@ -207,7 +213,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
                 .put("nextCursor",it.opt("nextCursor")?:JSONObject.NULL) }?:JSONObject.NULL)
             .put("pendingDeletion",app.store.pendingDeletion()?.let { JSONObject().put("id",it.id).put("expiresAt",it.expiresAt) }?:JSONObject.NULL)
             .put("records", records).put("recognitionTasks",tasks).put("channels", channels)
-            .put("accounts", accounts).put("customCategories", custom)
+            .put("accounts", accounts).put("builtInCategories", builtIn).put("customCategories", custom)
             .put("captureHealth",app.captureHealth.snapshot())
             .put("automationRunning", net.ankio.ledger.capture.CaptureRuntime.running && net.ankio.ledger.capture.ScreenCaptureService.current != null)
             .put("wechatAutoConsented",app.channels.wechatAutoConsented())

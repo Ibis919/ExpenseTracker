@@ -306,12 +306,15 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     @Synchronized
-    fun ingest(capture: Capture, bill: ParsedBill, eventKey: String? = null, screenshot: ByteArray? = null, merchantIcon: ByteArray? = null, requireReview: Boolean = false): IngestResult {
+    fun ingest(capture: Capture, recognized: ParsedBill, eventKey: String? = null, screenshot: ByteArray? = null, merchantIcon: ByteArray? = null, requireReview: Boolean = false): IngestResult {
         require(screenshot == null || screenshot.isNotEmpty() && screenshot.size <= 5 * 1024 * 1024) { "Invalid screenshot size" }
         require(merchantIcon == null || merchantIcon.isNotEmpty() && merchantIcon.size <= 128 * 1024) { "Invalid icon size" }
         val db = writableDatabase
         db.beginTransaction()
         try {
+            val bill = if (capture.source == Source.OCR || capture.source == Source.IMAGE) {
+                recognized.copy(category = BillCategories.forRecognition(recognized.category, recognized.direction, customCategories()))
+            } else recognized
             val incomingIdentities=TransactionIdentities.from(capture,bill)
             val primaryIssuerConflict=primaryIssuerConflictsWithCapture(capture,bill)
             val recentlyDeleted=db.rawQuery("SELECT r.* FROM records r JOIN record_deletions d ON d.record_id=r.id",null).use { c->
