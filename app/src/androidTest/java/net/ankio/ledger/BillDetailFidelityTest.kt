@@ -54,15 +54,15 @@ class BillDetailFidelityTest {
                 web.run("document.getElementById('category').click();document.querySelector('[data-category=购物]').click()")
                 web.await("!document.getElementById('sheet').open")
                 assertEquals("购物",web.text("readDraft().category"))
-                web.run("document.getElementById('note').value='左对齐备注';document.getElementById('note').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('record-reimbursement-switch').click()")
+                web.run("document.getElementById('note').value='左对齐备注';document.getElementById('note').dispatchEvent(new Event('input',{bubbles:true}))")
                 scenario.recreate();web.ready();web.await("recordPanelOpen && document.getElementById('note').value==='左对齐备注'")
                 assertEquals("54",web.text("readDraft().amount"))
-                assertEquals("true",web.value("readDraft().requiresReimbursement && readDraft().tags.includes('合成标签')"))
+                assertEquals("true",web.value("readDraft().tags.includes('合成标签')"))
                 web.run("document.getElementById('import-form').requestSubmit()")
                 web.await("!recordPanelOpen && !recordPanelClosing")
                 val saved=app.store.get(record.id)!!
                 assertEquals(5400L,saved.bill.amountCents);assertEquals("购物",saved.bill.category)
-                assertEquals("左对齐备注",saved.note);assertTrue(saved.requiresReimbursement)
+                assertEquals("左对齐备注",saved.note)
                 assertEquals(94600L,app.store.getAccount(account.id)!!.amountCents)
                 web.run("openRecord(${record.id});document.getElementById('merchant').value='未保存改名';document.getElementById('merchant').dispatchEvent(new Event('input',{bubbles:true}));cancelEditor()")
                 web.await("document.getElementById('discard-edits')!==null")
@@ -70,7 +70,7 @@ class BillDetailFidelityTest {
                 web.await("!recordPanelOpen && !recordPanelClosing")
                 assertEquals("短商户",app.store.get(record.id)!!.bill.merchant)
                 web.run("newDraft();go('import')")
-                assertEquals("true",web.value("!document.querySelector('#import .page-title .back svg,#import .note-row svg,#bill-reimbursement-editor>span svg') && !document.querySelector('#import .record-value-shell') && document.getElementById('bill-labels-editor').closest('#import-form')!==null"))
+                assertEquals("true",web.value("!document.querySelector('#import .page-title .back svg,#import .note-row svg') && !document.querySelector('#import .record-value-shell') && document.getElementById('bill-labels-editor').closest('#import-form')!==null"))
                 web.run("go('ledger');openRecord(${record.id})")
                 web.await("!document.querySelector('.fluid-pending,.fluid-active')")
                 web.run("document.getElementById('amount').value='123456789.12';document.getElementById('amount').dispatchEvent(new Event('input',{bubbles:true}))")
@@ -96,7 +96,7 @@ class BillDetailFidelityTest {
             val bill=ParsedBill(5469,Direction.EXPENSE,"先充后付","生活缴费 / 充电",at,"FIDELITY-${UUID.randomUUID()}",true,"",true)
             val result=app.store.ingest(Capture(Source.OCR,"com.tencent.mm","合成复刻验证支付成功 ¥54.69",at),bill,screenshot=picture(false),merchantIcon=picture(true)) as IngestResult.Saved
             ids+=result.record.id
-            app.store.saveEdited(result.record.copy(requiresReimbursement=true))
+            app.store.saveEdited(result.record)
             ActivityScenario.launch(MainActivity::class.java).use { scenario->
                 val web=WebUiProbe(scenario);web.ready();SystemClock.sleep(800)
                 web.run("go('ledger');refresh();openRecord(${result.record.id})")
@@ -148,7 +148,7 @@ class BillDetailFidelityTest {
         scenario.onActivity{a->a.webView.postVisualStateCallback(System.nanoTime(),object:android.webkit.WebView.VisualStateCallback(){override fun onComplete(id:Long){a.webView.invalidate();painted.countDown()}})}
         check(painted.await(5,TimeUnit.SECONDS));InstrumentationRegistry.getInstrumentation().waitForIdleSync();SystemClock.sleep(500)
         InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.recycle();SystemClock.sleep(300)
-        val layout=web.value("JSON.stringify({viewport:[innerWidth,innerHeight],scale:devicePixelRatio,flexGap:!document.body.classList.contains('no-flex-gap'),elements:[...document.querySelectorAll('#record-panel,.reference-record>.page-title,.reference-record .confirm-card,.record-identity,.record-value-shell,.record-value,#amount-sign,#amount,#record-fields,.reference-field,#record-account,#category,#time-label,#bill-reimbursement-editor,.note-row,#note,#record-attachment,#record-supplement,.reference-record .actions,.reference-record .actions button')].map(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return {id:e.id,classes:e.className,rect:[r.x,r.y,r.width,r.height],display:s.display,font:s.font,fontSize:s.fontSize,align:s.textAlign,padding:s.padding,margin:s.margin,flex:s.flex,overflow:s.overflow,scroll:[e.scrollWidth,e.scrollHeight],value:e.value||e.textContent,hit:e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}})})")
+        val layout=web.value("JSON.stringify({viewport:[innerWidth,innerHeight],scale:devicePixelRatio,flexGap:!document.body.classList.contains('no-flex-gap'),elements:[...document.querySelectorAll('#record-panel,.reference-record>.page-title,.reference-record .confirm-card,.record-identity,.record-value-shell,.record-value,#amount-sign,#amount,#record-fields,.reference-field,#record-account,#category,#time-label,.note-row,#note,#record-attachment,#record-supplement,.reference-record .actions,.reference-record .actions button')].map(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return {id:e.id,classes:e.className,rect:[r.x,r.y,r.width,r.height],display:s.display,font:s.font,fontSize:s.fontSize,align:s.textAlign,padding:s.padding,margin:s.margin,flex:s.flex,overflow:s.overflow,scroll:[e.scrollWidth,e.scrollHeight],value:e.value||e.textContent,hit:e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}})})")
         app.openFileOutput("fidelity-$name-layout.json",0).use{it.write(layout.toByteArray())}
         val bitmap=InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()!!
         try{app.openFileOutput("fidelity-$name.png",0).use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}}finally{bitmap.recycle()}

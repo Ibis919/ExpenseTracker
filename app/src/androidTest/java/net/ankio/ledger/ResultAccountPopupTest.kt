@@ -155,69 +155,6 @@ class ResultAccountPopupTest {
             automation.dropShellPermissionIdentity()
         }
     }
-    @Test fun failedReimbursementRollsBackAndSameSwitchCanRetry() {
-        val instrumentation=InstrumentationRegistry.getInstrumentation()
-        val app=ApplicationProvider.getApplicationContext<LedgerApp>()
-        assumeTrue("Requires disposable QA application",app.packageName=="net.ankio.ledger.qa")
-        val automation=instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-        val resolver=app.contentResolver
-        val previousServices=Settings.Secure.getString(resolver,"enabled_accessibility_services")
-        val previousEnabled=Settings.Secure.getInt(resolver,"accessibility_enabled",0)
-        val previousDefault=app.store.defaultAccount()?.uid
-        val account=app.store.saveAccount(LedgerAccount(name="合成日常账户",amountCents=10_000))
-        app.store.setDefaultAccount(account.uid)
-        val now=System.currentTimeMillis()
-        val record=(app.store.ingest(Capture(Source.OCR,"com.tencent.mm","合成报销恢复 ${UUID.randomUUID()}",now),
-            ParsedBill(2250,Direction.EXPENSE,"合成测试商户","餐饮",now,"SYNTHETIC-${UUID.randomUUID()}",true,"",timeExplicit=true)) as IngestResult.Saved).record
-        val trigger="qa_reimbursement_retry_${record.id}"
-        var banner:RecognitionBanner?=null
-        automation.adoptShellPermissionIdentity("android.permission.WRITE_SECURE_SETTINGS")
-        try {
-            Settings.Secure.putString(resolver,"enabled_accessibility_services",captureServiceComponent(app).flattenToString())
-            Settings.Secure.putInt(resolver,"accessibility_enabled",1)
-            waitFor {ScreenCaptureService.current!=null}
-            ActivityScenario.launch(MainActivity::class.java).use {scenario ->
-                val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
-                instrumentation.runOnMainSync {
-                    banner=ScreenCaptureService::class.java.getDeclaredMethod("getBanner").apply {isAccessible=true}.invoke(ScreenCaptureService.current) as RecognitionBanner
-                    banner!!.show("已记账 ¥22.50",recordId=record.id)
-                }
-                waitFor {banner!!.diagnostics().getBoolean("attached")}
-                val root=resultRoot(banner!!)
-                val toggle=button(root,"标记报销") as android.widget.CompoundButton
-                app.store.writableDatabase.execSQL("CREATE TEMP TRIGGER $trigger BEFORE UPDATE OF requires_reimbursement ON records WHEN OLD.id=${record.id} BEGIN SELECT RAISE(ABORT,'synthetic retry failure'); END")
-                instrumentation.runOnMainSync {toggle.performClick()}
-                assertFalse(app.store.get(record.id)!!.requiresReimbursement)
-                assertFalse(toggle.isChecked)
-                assertTrue(banner!!.diagnostics().getBoolean("attached"))
-                val error=findText(root,"更改失败，请重试")
-                assertEquals(View.VISIBLE,error.visibility)
-                SystemClock.sleep(250);capture(app,automation,"popup-reimbursement-error.png")
-                app.store.writableDatabase.execSQL("DROP TRIGGER $trigger")
-                instrumentation.runOnMainSync {toggle.performClick()}
-                assertTrue("The same switch must persist after the transient failure ends",app.store.get(record.id)!!.requiresReimbursement)
-                assertTrue(toggle.isChecked)
-                assertEquals(View.GONE,error.visibility)
-                SystemClock.sleep(250);capture(app,automation,"popup-reimbursement-retry.png")
-                instrumentation.runOnMainSync {toggle.performClick()}
-                assertFalse(app.store.get(record.id)!!.requiresReimbursement)
-                assertFalse(toggle.isChecked)
-                assertEquals(7_750L,app.store.getAccount(account.id)!!.amountCents)
-            }
-        } finally {
-            app.store.writableDatabase.execSQL("DROP TRIGGER IF EXISTS $trigger")
-            instrumentation.runOnMainSync {banner?.removeNow()}
-            app.store.delete(record.id);app.store.deleteAccount(account.id);app.store.setDefaultAccount(previousDefault)
-            Settings.Secure.putString(resolver,"enabled_accessibility_services",previousServices)
-            Settings.Secure.putInt(resolver,"accessibility_enabled",previousEnabled)
-            automation.dropShellPermissionIdentity()
-        }
-    }
-    private fun findText(root:View,label:String):android.widget.TextView {
-        if(root is android.widget.TextView && root.text.toString()==label)return root
-        if(root is ViewGroup)for(index in 0 until root.childCount)runCatching {findText(root.getChildAt(index),label)}.getOrNull()?.let {return it}
-        error("Visible feedback missing: $label")
-    }
     @Test fun longAccountNamesAndManySignedBalancesStayScrollable() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
@@ -348,12 +285,6 @@ class ResultAccountPopupTest {
                 instrumentation.runOnMainSync {button(resultRoot(banner!!),"账户：").performClick()}
                 waitFor {banner!!.diagnostics().getBoolean("accountPanelOpen")}
                 SystemClock.sleep(350);capture(app,automation,"popup-account-panel.png")
-                instrumentation.runOnMainSync {button(panelRoot(banner!!),"标记报销").performClick()}
-                assertTrue(app.store.get(record.id)!!.requiresReimbursement)
-                assertTrue(banner!!.diagnostics().getBoolean("accountPanelOpen"))
-                SystemClock.sleep(250);capture(app,automation,"popup-menu-reimbursement-on.png")
-                instrumentation.runOnMainSync {button(panelRoot(banner!!),"标记报销").performClick()}
-                assertFalse(app.store.get(record.id)!!.requiresReimbursement)
                 // A choice can take longer than the original five-second result lifetime.
                 SystemClock.sleep(5_200)
                 assertTrue(banner!!.diagnostics().getBoolean("accountPanelOpen"))
@@ -395,14 +326,6 @@ class ResultAccountPopupTest {
                 assertEquals(10_000L,app.store.getAccount(first.id)!!.amountCents)
                 assertEquals(2_750L,app.store.getAccount(second.id)!!.amountCents)
                 SystemClock.sleep(350);capture(app,automation,"popup-account-selected.png")
-                instrumentation.runOnMainSync {button(resultRoot(banner!!),"标记报销").performClick()}
-                assertTrue(app.store.get(record.id)!!.requiresReimbursement)
-                assertTrue(banner!!.diagnostics().getBoolean("attached"))
-                SystemClock.sleep(300);capture(app,automation,"popup-reimbursement-on.png")
-                instrumentation.runOnMainSync {button(resultRoot(banner!!),"标记报销").performClick()}
-                assertFalse(app.store.get(record.id)!!.requiresReimbursement)
-                SystemClock.sleep(300);capture(app,automation,"popup-reimbursement-off.png")
-                val oldSwitch=button(resultRoot(banner!!),"标记报销")
                 instrumentation.runOnMainSync {oldChoice.performClick()}
                 assertFalse(banner!!.diagnostics().getBoolean("accountPanelOpen"))
                 assertEquals(2_750L,app.store.getAccount(second.id)!!.amountCents)
@@ -412,8 +335,6 @@ class ResultAccountPopupTest {
                 instrumentation.runOnMainSync {assertTrue(banner!!.showAccountPanel(record.id,record.uid));banner!!.removeNow()}
                 assertFalse(banner!!.diagnostics().getBoolean("accountPanelOpen"))
                 assertFalse(banner!!.diagnostics().getBoolean("attached"))
-                instrumentation.runOnMainSync {oldSwitch.performClick()}
-                assertFalse(app.store.get(record.id)!!.requiresReimbursement)
                 unifiedResultCancelsNativeProgress(app,service,banner!!,record.id)
             }
         } finally {
@@ -438,7 +359,7 @@ class ResultAccountPopupTest {
         }
         waitFor {banner.diagnostics().getBoolean("attached") && manager.activeNotifications.none {it.id in setOf(4700,4701)}}
         assertEquals("capsule",banner.diagnostics().getString("delivery"))
-        assertNotNull(button(resultRoot(banner),"标记报销"))
+        assertNotNull(button(resultRoot(banner),"账户："))
         // API30 has no OEM admission. Publish through the actual NotificationManager seam,
         // then call the same guarded scheduler used after admission; no physical-island claim.
         val record=app.store.get(recordId)!!
@@ -480,7 +401,6 @@ class ResultAccountPopupTest {
     }
     private fun button(root:View,label:String):View {
         if(label=="账户：" && root.tag=="result-account")return root
-        if(label=="标记报销" && root.tag=="result-reimbursement")return root
         if(root.isClickable && ((root is Button && root.text.toString().startsWith(label)) || root.contentDescription?.toString()==label || root.tag=="account-option:$label"))return root
         if(root is ViewGroup)for(index in 0 until root.childCount)runCatching {button(root.getChildAt(index),label)}.getOrNull()?.let {return it}
         error("Button missing: $label")
@@ -558,7 +478,7 @@ class ResultAccountPopupTest {
                 assertTrue("Result width exceeds phone budget: $dimensions",card.width/density<=344.5f)
                 assertNull("The compact result has no separate Done action",card.findViewWithTag<View>("result-done"))
                 val targets=org.json.JSONObject()
-                for(control in listOf("result-account","result-reimbursement")) {
+                for(control in listOf("result-account")) {
                     val target=card.findViewWithTag<View>(control)
                     targets.put(control,org.json.JSONObject().put("widthDp",target.width/density).put("heightDp",target.height/density))
                     assertTrue("$control must keep a 48dp touch target",target.width/density>=48f && target.height/density>=48f)
@@ -580,9 +500,6 @@ class ResultAccountPopupTest {
                 dimensions.put("expandedTopPx",expandedPosition[1])
                 assertTrue("Expanded result must fit the phone viewport",card.height/density<=500f)
                 app.openFileOutput("popup-$tag-geometry.json",0).use {it.write(dimensions.toString().toByteArray())}
-                instrumentation.runOnMainSync {button(resultRoot(banner!!),"标记报销").performClick()}
-                SystemClock.sleep(300);capture(app,automation,"popup-$tag-expanded-on.png")
-                assertTrue(app.store.get(record.id)!!.requiresReimbursement)
                 if(!matched) {
                     for((index,chosen) in extras.withIndex()) {
                         if(index>0)instrumentation.runOnMainSync {button(resultRoot(banner!!),"账户：").performClick()}
@@ -604,7 +521,7 @@ class ResultAccountPopupTest {
                 automation.injectInputEvent(KeyEvent(backAt,backAt,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,0),true)
                 automation.injectInputEvent(KeyEvent(backAt,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,0),true)
                 waitFor {!banner!!.diagnostics().getBoolean("attached")}
-                assertTrue("Dismissal preserves the already-saved tag",app.store.get(record.id)!!.requiresReimbursement)
+                assertNotNull("Dismissal keeps the saved bill",app.store.get(record.id))
             }
         } finally {
             instrumentation.runOnMainSync { banner?.removeNow() }

@@ -38,7 +38,7 @@ class BillReportPresentationTest {
             }
             check(painted.await(5,java.util.concurrent.TimeUnit.SECONDS))
             File(directory,"$name-layout.json").writeText(uiForCapture!!.text("JSON.stringify((()=>{const ids=['sheet','sheet-title','sheet-content','report-root'];const r={};ids.forEach(id=>{let e=document.getElementById(id);if(e)r[id]={rect:e.getBoundingClientRect().toJSON(),scrollTop:e.scrollTop,scrollHeight:e.scrollHeight,clientHeight:e.clientHeight,overflow:getComputedStyle(e).overflow,flex:getComputedStyle(e).flex}});return r})())"))
-            val point=org.json.JSONObject(uiForCapture!!.text("JSON.stringify((()=>{const e=document.querySelector('#report-status')||document.querySelector('#sheet[open] #sheet-title')||document.querySelector('#record-panel:not([hidden]) #bill-reimbursement-editor>span')||document.querySelector('.screen.mobile-active h1');const r=e.getBoundingClientRect();return {x:(r.x+r.width/2)*devicePixelRatio,y:(r.y+r.height/2)*devicePixelRatio}})())"))
+            val point=org.json.JSONObject(uiForCapture!!.text("JSON.stringify((()=>{const e=document.querySelector('#report-status')||document.querySelector('#sheet[open] #sheet-title')||document.querySelector('.screen.mobile-active h1');const r=e.getBoundingClientRect();return {x:(r.x+r.width/2)*devicePixelRatio,y:(r.y+r.height/2)*devicePixelRatio}})())"))
             val screenOffset=IntArray(2)
             instrument.runOnMainSync {
                 androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)
@@ -61,7 +61,7 @@ class BillReportPresentationTest {
                 val category=listOf("交通","教育","餐饮","交通","居住","餐饮","日用","交通")[index]
                 val row=app.store.saveEdited(LedgerRecord(capture=Capture(Source.MANUAL,"qa-evidence","",at),
                     bill=ParsedBill(listOf(24900L,5800L,12800L,6800L,39800L,5600L,2400L,600L)[index],Direction.EXPENSE,name,category,at,null,true,"",true),
-                    state=RecordState.POSTED,tags=if(index%2==0)listOf("差旅") else listOf("家庭"),requiresReimbursement=index%2==0))
+                    state=RecordState.POSTED,tags=if(index%2==0)listOf("差旅") else listOf("家庭")))
                 ids+=row.id
             }
             app.changed();ui.run("BillReportUI.open()")
@@ -111,9 +111,9 @@ class BillReportPresentationTest {
             capture("report-receipt-bottom")
             ui.run("closeSheet(false);openRecord(${ids[0]});document.querySelector('#bill-labels-button').click()")
             ui.await("!!document.querySelector('#new-label-form')");capture("label-picker")
-            ui.run("closeSheet(false);document.querySelector('#bill-reimbursement-editor').scrollIntoView({block:'center'})");capture("bill-reimbursement")
-            ui.run("cancelEditor(true);go('stats');document.querySelector('#stats-reimbursement [data-reimbursement=\"required\"]').click()")
-            capture("stats-reimbursement")
+            ui.run("closeSheet(false);document.querySelector('#bill-labels-editor').scrollIntoView({block:'center'})");capture("bill-labels")
+            ui.run("cancelEditor(true);go('stats')")
+            capture("stats")
             ui.run("go('settings');BillReportUI.open();document.querySelector('#report-from').value='2000-01-01';document.querySelector('#report-through').value='2000-01-02';document.querySelector('#report-form').requestSubmit()")
             ui.await("document.querySelector('#report-status')?.textContent==='0 笔账单已汇总'");capture("report-empty")
             instrument.runOnMainSync {

@@ -4,7 +4,7 @@ import org.json.JSONArray
 
 /** Labels are independent of category, income/expense and accounting totals. */
 object BillTags {
-    // Read only at the old backup/CSV/database boundary; reimbursement is now a separate field.
+    // Stripped at the old backup/CSV/database boundary and rejected by every write path.
     const val LEGACY_REIMBURSEMENT="报销"
     fun validate(tags:List<String>) {
         require(tags.size<=10 && tags.distinct().size==tags.size && tags.all {

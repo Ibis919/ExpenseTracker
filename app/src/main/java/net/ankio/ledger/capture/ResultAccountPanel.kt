@@ -17,7 +17,6 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Switch
 import android.content.res.ColorStateList
 import net.ankio.ledger.core.Money
 import net.ankio.ledger.data.LedgerAccount
@@ -94,7 +93,6 @@ internal class ResultColors(private val context:Context) {
     val secondary=if(dark)0xffb5c0bb.toInt() else 0xff63717a.toInt()
     val primary=if(dark)0xff57d7b0.toInt() else 0xff36cda3.toInt()
     val mint=primary
-    val control=if(dark)0xff38524b.toInt() else 0xffdcefea.toInt()
     val error=if(dark)0xffffb4ab.toInt() else 0xffa82424.toInt()
     fun dp(value:Int)=(value*context.resources.displayMetrics.density).toInt()
     fun background(color:Int,radius:Int)=GradientDrawable().apply {setColor(color);cornerRadius=dp(radius).toFloat()}
@@ -108,20 +106,6 @@ internal class ResultColors(private val context:Context) {
         text=label;textSize=15f;isAllCaps=false;minHeight=dp(48);minimumHeight=dp(48);minWidth=dp(48);minimumWidth=dp(48)
         includeFontPadding=false;setPadding(dp(8),dp(6),dp(8),dp(6));setTextColor(primary);stateListAnimator=null
         background=ripple()
-    }
-    fun reimbursementSwitch(checked:Boolean)=Switch(context).apply {
-        text="";textSize=13f;setTextColor(ink);contentDescription="标记为待报销";tag="result-reimbursement"
-        minimumHeight=dp(48);minHeight=dp(48);minimumWidth=dp(48);minWidth=dp(48);switchMinWidth=dp(40);switchPadding=dp(8)
-        gravity=Gravity.BOTTOM;setPadding(0,0,0,dp(8));showText=false;splitTrack=false
-        // The native switch owns hit testing and checked semantics; draw the whole track/knob
-        // together so the off thumb never bleeds outside the track on OEM Switch variants.
-        thumbDrawable=android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
-        trackDrawable=object:Drawable() {
-            val p=Paint(Paint.ANTI_ALIAS_FLAG)
-            override fun draw(c:Canvas) {val b=android.graphics.RectF(bounds);p.color=if(isChecked)primary else control;c.drawRoundRect(b,b.height()/2,b.height()/2,p);p.color=Color.WHITE;val r=(b.height()-dp(4))/2;val x=if(isChecked)b.right-r-dp(2) else b.left+r+dp(2);c.drawCircle(x,b.centerY(),r,p)}
-            override fun getIntrinsicWidth()=dp(40);override fun getIntrinsicHeight()=dp(24)
-            override fun setAlpha(a:Int){p.alpha=a};override fun setColorFilter(f:android.graphics.ColorFilter?){p.colorFilter=f};@Deprecated("Deprecated")override fun getOpacity()=PixelFormat.TRANSLUCENT
-        };trackTintList=null;thumbTintList=null;isChecked=checked
     }
     fun accountGlyph(kind:String):View = View(context).apply {background=pictogram(kind);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
     fun pictogram(kind:String):Drawable {

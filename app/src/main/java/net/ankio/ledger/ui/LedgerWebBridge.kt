@@ -141,7 +141,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
                 put("uid", record.uid)
                 put("merchant", record.bill.merchant)
                 put("category", record.bill.category)
-                put("note", record.note);put("tags",JSONArray(BillTags.encode(record.tags)));put("requiresReimbursement",record.requiresReimbursement);put("accountUid",record.accountUid?:JSONObject.NULL)
+                put("note", record.note);put("tags",JSONArray(BillTags.encode(record.tags)));put("accountUid",record.accountUid?:JSONObject.NULL)
                 put("amountCents", record.bill.amountCents ?: JSONObject.NULL)
                 put("direction", record.bill.direction?.name ?: JSONObject.NULL)
                 put("occurredAt", record.bill.occurredAt)
@@ -233,7 +233,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("captureMode",if(task?.optString("origin")?.startsWith("payment_auto:")==true)"page" else "")
             .put("refundCandidateCount",if(record.bill.refund!=null&&record.state==RecordState.REVIEW)app.store.refundCandidates(id).size else 0)
             .put("merchant",record.bill.merchant).put("category",record.bill.category)
-            .put("requiresReimbursement",record.requiresReimbursement).put("accountUid",record.accountUid?:JSONObject.NULL)
+            .put("accountUid",record.accountUid?:JSONObject.NULL)
             .put("tags",JSONArray(BillTags.encode(record.tags))).put("note",record.note).put("amountCents",record.bill.amountCents?:JSONObject.NULL).put("direction",record.bill.direction?.name?:JSONObject.NULL)
             .put("occurredAt",record.bill.occurredAt).put("state",record.state.name).put("source",record.capture.source.name)
             .put("paymentProvider",paymentProvider(record.capture)?:JSONObject.NULL)
@@ -281,17 +281,17 @@ class LedgerWebBridge(private val activity: MainActivity) {
     } catch(_:Exception) { failure("明细读取失败").toString() }
 
     @JavascriptInterface
-    fun statistics(month:String,reimbursement:String):String = try {
+    fun statistics(month:String):String = try {
         synchronized(app.store) {
-            JSONObject().put("ok",true).put("summary",LedgerReadView(app.store).summary(month,reimbursement))
+            JSONObject().put("ok",true).put("summary",LedgerReadView(app.store).summary(month))
                 .put("revision",app.revision.value.toString()).toString()
         }
     } catch(_:Exception) { failure("统计读取失败，请重试").toString() }
 
     @JavascriptInterface
-    fun statisticsRecords(month:String,category:String,direction:String,offset:Int,reimbursement:String):String = try {
+    fun statisticsRecords(month:String,category:String,direction:String,offset:Int):String = try {
         checkInput(category.length<=1024,"分类无效")
-        LedgerReadView(app.store).records(month,offset=offset,direction=direction,category=category,reimbursement=reimbursement,statistical=true).put("ok",true).toString()
+        LedgerReadView(app.store).records(month,offset=offset,direction=direction,category=category,statistical=true).put("ok",true).toString()
     } catch(_:Exception) { failure("明细读取失败，请重试").toString() }
 
     @JavascriptInterface
@@ -347,10 +347,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
                     bill = base.bill.copy(amountCents = cents, direction = direction,
                         merchant = merchant, category = category, occurredAt = occurredAt,
                         reliable = true, reason = "", timeExplicit = if(original!=null && occurredAt==base.bill.occurredAt)base.bill.timeExplicit else true),
-                    note = note, tags = if(input.has("tags"))BillTags.decode(input.getJSONArray("tags").toString()) else base.tags,
-                    requiresReimbursement=if(input.has("requiresReimbursement")) {
-                        val value=input.get("requiresReimbursement");checkInput(value is Boolean,"报销属性无效");value as Boolean
-                    } else base.requiresReimbursement),
+                    note = note, tags = if(input.has("tags"))BillTags.decode(input.getJSONArray("tags").toString()) else base.tags),
                     selectedAccountUid=if(input.has("accountUid")&&!input.isNull("accountUid"))string(input,"accountUid",36) else null,
                     accountSelectionSpecified=input.has("accountUid"))
                 if(taskId>0) {

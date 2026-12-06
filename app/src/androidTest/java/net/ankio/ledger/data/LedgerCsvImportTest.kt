@@ -159,6 +159,21 @@ class LedgerCsvImportTest {
         assertTrue(target.all().isEmpty())
     }
 
+    @Test fun legacyGeneralHeaderWithRetiredReimbursementColumnStillImports() {
+        val source=record().copy(note="普通备注",tags=listOf("差旅"))
+        val rows=csv(listOf(source),LedgerCsvExport.Format.GENERAL).toString(Charsets.UTF_8)
+            .removePrefix("\uFEFF").trimEnd('\r','\n').split("\r\n")
+        // Older exports ended with a 需要报销 column; it stays accepted and its value is ignored.
+        val legacy=rows.mapIndexed { index,row -> row+if(index==0)",\"需要报销\"" else ",\"是\"" }.joinToString("\r\n")+"\r\n"
+        val document=read(legacy.toByteArray())
+        assertTrue(document.errors.isEmpty());assertEquals(1,document.records.size)
+        val imported=document.records.single()
+        assertEquals(source.uid,imported.uid);assertEquals(listOf("差旅"),imported.tags)
+        assertEquals(source.bill.amountCents,imported.bill.amountCents)
+        val target=store();assertEquals(1,LedgerCsvImport.apply(target,document).imported)
+        assertEquals(listOf("差旅"),target.all().single().tags)
+    }
+
     @Test fun reorderedQianjiColumnsKeepStableUidAndCannotDuplicateAnImportedBill() {
         val source=record().copy(note="普通备注",bill=record().bill.copy(transactionId=null))
         val bytes=csv(listOf(source,source.copy(uid=UUID.randomUUID().toString())),LedgerCsvExport.Format.QIANJI)

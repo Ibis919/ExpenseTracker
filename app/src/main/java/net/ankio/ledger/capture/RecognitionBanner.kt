@@ -12,7 +12,6 @@ import android.view.WindowManager
 import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.CompoundButton
 import android.widget.FrameLayout
 import net.ankio.ledger.core.Money
 import net.ankio.ledger.core.RecordState
@@ -167,9 +166,6 @@ class RecognitionBanner(private val service:Context) {
         merchant.addView(colors.text("${record.bill.merchant} (${record.bill.category})",14,false).apply { setTextColor(colors.secondary);maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END;contentDescription="${record.bill.merchant}，${record.bill.category}" },LinearLayout.LayoutParams(-2,-2).apply {leftMargin=colors.dp(8)})
         card.addView(merchant,LinearLayout.LayoutParams(-1,colors.dp(24)))
         card.addView(View(service).apply {setBackgroundColor(if(colors.dark)0xff3e4a45.toInt() else 0xffe5ece9.toInt())},LinearLayout.LayoutParams(-1,colors.dp(1)).apply {topMargin=colors.dp(2);bottomMargin=colors.dp(2)})
-        val reimbursement=LinearLayout(service).apply {gravity=Gravity.CENTER_VERTICAL}
-        reimbursement.addView(colors.accountGlyph("receipt").apply {translationY=colors.dp(4).toFloat()},LinearLayout.LayoutParams(colors.dp(24),colors.dp(28)))
-        reimbursement.addView(colors.text("标记为待报销",16,true).apply {translationY=colors.dp(4).toFloat()},LinearLayout.LayoutParams(0,-2,1f).apply {leftMargin=colors.dp(8)})
         val accountButton=colors.action(name).apply {
             gravity=Gravity.START or Gravity.CENTER_VERTICAL;textSize=13f;setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.MIDDLE
             val kind=service.ledger.store.accounts().firstOrNull {it.uid==record.accountUid}?.kind?:"custom"
@@ -184,26 +180,6 @@ class RecognitionBanner(private val service:Context) {
         }
         actions.addView(accountButton,LinearLayout.LayoutParams(-1,colors.dp(48)))
         val error=colors.text("",14).apply {tag="result-error";setTextColor(colors.error);visibility=View.GONE;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
-        reimbursement.addView(colors.reimbursementSwitch(record.requiresReimbursement).apply {
-            setOnCheckedChangeListener(object:CompoundButton.OnCheckedChangeListener {
-                override fun onCheckedChanged(button:CompoundButton,enabled:Boolean) {
-                    if(!current())return
-                    val latest=currentResult(record.id,record.uid)
-                    if(latest==null) {removeNow();return}
-                    runCatching {service.ledger.store.setRequiresReimbursement(record.id,record.uid,enabled)}
-                        .onSuccess {
-                            error.visibility=View.GONE;error.text=""
-                            service.ledger.changed();if(!accountPanel.showing)scheduleResultExpiry(token)
-                        }
-                        .onFailure {
-                            button.setOnCheckedChangeListener(null);button.isChecked=latest.requiresReimbursement
-                            button.setOnCheckedChangeListener(this)
-                            error.text="更改失败，请重试";error.visibility=View.VISIBLE
-                        }
-                }
-            })
-        },LinearLayout.LayoutParams(-2,-2).apply {leftMargin=colors.dp(12)})
-        card.addView(reimbursement,LinearLayout.LayoutParams(-1,colors.dp(48)))
         card.addView(actions,LinearLayout.LayoutParams(-1,-2))
         card.addView(error)
         card.addView(LinearLayout(service).apply { tag="account-menu-host" },LinearLayout.LayoutParams(-1,-2))
