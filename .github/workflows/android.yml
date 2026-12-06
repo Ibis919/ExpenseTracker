@@ -81,8 +81,30 @@ jobs:
       - name: Cache Robolectric test jars
         uses: actions/cache@v4
         with:
-          path: ~/.m2/repository/org/robolectric
-          key: robolectric-android-all-${{ runner.os }}
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-14-robolectric-10818077-i6-${{ runner.os }}
+      - name: Prefetch Robolectric android-all jar
+        run: |
+          set -euo pipefail
+          COORD="org/robolectric/android-all-instrumented/14-robolectric-10818077-i6"
+          DIR="$HOME/.m2/repository/$COORD"
+          JAR="android-all-instrumented-14-robolectric-10818077-i6.jar"
+          if [ -s "$DIR/$JAR" ]; then
+            echo "Robolectric jar already cached ($(stat -c%s "$DIR/$JAR") bytes)"
+            exit 0
+          fi
+          mkdir -p "$DIR"
+          for BASE in https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2; do
+            echo "Trying $BASE"
+            if curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 20 --max-time 300 \
+                 -o "$DIR/$JAR.part" "$BASE/$COORD/$JAR"; then
+              mv "$DIR/$JAR.part" "$DIR/$JAR"
+              echo "Downloaded $(stat -c%s "$DIR/$JAR") bytes from $BASE"
+              exit 0
+            fi
+            rm -f "$DIR/$JAR.part"
+          done
+          echo "::warning::Robolectric jar could not be prefetched; tests may try to download it themselves."
       - name: Prepare and verify pinned V6 build inputs
         run: python scripts/prepare-ledger-build.py
       - name: Install SDK
