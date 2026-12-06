@@ -20,7 +20,7 @@ ROOT_FILES = {'README.md', 'NOTICE.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.
 PUBLIC_DOCS = {'docs/personal-migration.md', 'docs/releases/v0.14.1.md', 'docs/releases/v0.14.2.md',
                'docs/upgrade-without-data-loss.md', 'docs/releases/v0.14.3.md',
                'docs/releases/v0.14.4.md', 'docs/releases/v0.14.5.md',
-               'docs/releases/v0.14.6.md', 'docs/releases/v0.14.7.md'}
+               'docs/releases/v0.14.6.md', 'docs/releases/v0.14.7.md', 'docs/releases/v0.14.8.md'}
 PRIVATE_PARTS = {'build', 'node_modules', '__pycache__', '.gradle', '.kotlin', '.tools', '.git', 'keystore'}
 PRIVATE_SUFFIXES = {'.log', '.pyc', '.apk', '.aab', '.jks', '.keystore', '.db', '.sqlite',
                     '.sqlite3', '.hprof', '.pem', '.p12', '.pfx'}
