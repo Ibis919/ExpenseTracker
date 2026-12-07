@@ -95,7 +95,8 @@ class RecognitionBanner(private val service:Context) {
         return service.ledger.store.get(id)?.takeIf {it.uid==uid && it.state==RecordState.POSTED}
     }
     private fun scheduleResultExpiry(token:Int,duration:Long=5_000) {
-        hide?.let(handler::removeCallbacks)
+        hide?.let(handler::removeCallbacks);hide=null
+        if(noteEditing || accountPanel.showing) {resultDeadline=Long.MAX_VALUE;return}
         resultDeadline=SystemClock.elapsedRealtime()+duration
         hide=Runnable {
             if(generation.get()!=token)return@Runnable
@@ -162,7 +163,7 @@ class RecognitionBanner(private val service:Context) {
             background=colors.background(colors.surface,32);elevation=colors.dp(18).toFloat();clipToOutline=true
             accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        val actions=LinearLayout(service).apply {gravity=Gravity.CENTER_VERTICAL}
+        val actions=LinearLayout(service).apply {orientation=LinearLayout.VERTICAL}
         val name=record.accountUid?.let {uid ->service.ledger.store.accounts().firstOrNull {it.uid==uid}?.name}?:"未关联账户"
         fun current()=generation.get()==token && cardView===card && view?.isAttachedToWindow==true
         card.addView(colors.text((if(record.bill.direction==net.ankio.ledger.core.Direction.EXPENSE) "− ¥ " else "+ ¥ ")+Money.display(record.bill.amountCents?:0),30,true).apply { gravity=Gravity.CENTER; setTextColor(colors.ink); includeFontPadding=true;tag="result-amount";minimumHeight=colors.dp(40) },LinearLayout.LayoutParams(-1,-2))
@@ -186,15 +187,12 @@ class RecognitionBanner(private val service:Context) {
             setTextColor(colors.ink);background=android.graphics.drawable.InsetDrawable(colors.background(if(colors.dark)0xff2c3632.toInt() else 0xfff2f6f7.toInt(),16),0,colors.dp(4),0,colors.dp(4));setPadding(colors.dp(8),0,colors.dp(8),0)
         }
         actions.addView(accountButton,LinearLayout.LayoutParams(-1,colors.dp(48)))
-        // A note field sits beside the account row: the moment right after a shake is when
-        // the reason for the payment is still known, and opening the ledger to type it is
-        // the step this replaces. Edits save on every keystroke, so closing the card
-        // never loses a half-typed note.
+        val error=colors.text("",14).apply {tag="result-error";setTextColor(colors.error);visibility=View.GONE;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
         val note=android.widget.EditText(service).apply {
             tag="result-note";hint="添加备注";textSize=13f
             setTextColor(colors.ink);setHintTextColor(colors.secondary)
-            setBackgroundColor(android.graphics.Color.TRANSPARENT)
-            setPadding(colors.dp(8),0,colors.dp(8),0)
+            background=colors.background(if(colors.dark)0xff2c3632.toInt() else 0xfff2f6f7.toInt(),14)
+            setPadding(colors.dp(12),0,colors.dp(12),0)
             maxLines=1;imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             filters=arrayOf(android.text.InputFilter.LengthFilter(500))
@@ -210,14 +208,27 @@ class RecognitionBanner(private val service:Context) {
                 override fun afterTextChanged(editable:android.text.Editable?) {
                     if(!current())return
                     val value=editable?.toString().orEmpty()
-                    runCatching {service.ledger.store.setNote(record.id,record.uid,value);service.ledger.changed()}
+                    val save=runCatching {service.ledger.store.setNote(record.id,record.uid,value)}
+                    if(save.isSuccess) {
+                        service.ledger.changed()
+                        error.visibility=View.GONE
+                    } else {
+                        error.text="备注保存失败，请重试"
+                        error.visibility=View.VISIBLE
+                    }
                 }
                 override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
                 override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){}
             })
         }
-        actions.addView(note,LinearLayout.LayoutParams(0,colors.dp(48),1f).apply { leftMargin=colors.dp(2) })
-        val error=colors.text("",14).apply {tag="result-error";setTextColor(colors.error);visibility=View.GONE;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
+        actions.addView(note,LinearLayout.LayoutParams(-1,colors.dp(48)).apply { topMargin=colors.dp(2) })
+        note.setOnEditorActionListener { editor, actionId, _ ->
+            if(actionId!=android.view.inputmethod.EditorInfo.IME_ACTION_DONE)return@setOnEditorActionListener false
+            (service.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+                ?.hideSoftInputFromWindow(editor.windowToken,0)
+            editor.clearFocus()
+            true
+        }
         card.addView(actions,LinearLayout.LayoutParams(-1,-2))
         card.addView(error)
         card.addView(LinearLayout(service).apply { tag="account-menu-host" },LinearLayout.LayoutParams(-1,-2))
