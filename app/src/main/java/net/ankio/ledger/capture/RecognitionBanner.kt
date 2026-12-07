@@ -27,6 +27,7 @@ class RecognitionBanner(private val service:Context) {
     private var hide:Runnable?=null
     private val live=RecognitionLiveUpdate(service)
     private val accountPanel=ResultAccountPanel(service)
+    private val categoryPanel=ResultCategoryPanel(service)
     private var resultIdentity:Pair<Long,String>?=null
     private var resultDeadline=0L
     private val generation=java.util.concurrent.atomic.AtomicInteger()
@@ -38,7 +39,7 @@ class RecognitionBanner(private val service:Context) {
     /** True while the result card's note field holds focus, so expiry waits for the typist. */
     @Volatile private var noteEditing=false
     internal val attached get()=view?.isAttachedToWindow==true
-    fun diagnostics()=JSONObject().put("delivery",delivery).put("windowType",lastWindowType).put("lastFailure",lastFailure).put("attached",attached).put("accountPanelOpen",accountPanel.showing).put("liveUpdate",live.diagnostics())
+    fun diagnostics()=JSONObject().put("delivery",delivery).put("windowType",lastWindowType).put("lastFailure",lastFailure).put("attached",attached).put("accountPanelOpen",accountPanel.showing).put("categoryPanelOpen",categoryPanel.showing).put("liveUpdate",live.diagnostics())
     fun show(message:String,loading:Boolean=false,onRepair:(()->Unit)?=null,recordId:Long?=null) {
         val token=generation.incrementAndGet()
         handler.post {
@@ -96,7 +97,7 @@ class RecognitionBanner(private val service:Context) {
     }
     private fun scheduleResultExpiry(token:Int,duration:Long=5_000) {
         hide?.let(handler::removeCallbacks);hide=null
-        if(noteEditing || accountPanel.showing) {resultDeadline=Long.MAX_VALUE;return}
+        if(noteEditing || accountPanel.showing || categoryPanel.showing) {resultDeadline=Long.MAX_VALUE;return}
         resultDeadline=SystemClock.elapsedRealtime()+duration
         hide=Runnable {
             if(generation.get()!=token)return@Runnable
@@ -113,7 +114,7 @@ class RecognitionBanner(private val service:Context) {
             private var touchingCard=false
             override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean {
                 if(event.actionMasked==android.view.MotionEvent.ACTION_OUTSIDE) {
-                    if(accountPanel.showing)accountPanel.close() else removeNow()
+                    if(!closeResultPanel())removeNow()
                     return false
                 }
                 val inside=cardView?.let {event.x>=it.left && event.x<=it.right && event.y>=it.top && event.y<=it.bottom}==true
@@ -124,17 +125,17 @@ class RecognitionBanner(private val service:Context) {
                 val handled=super.dispatchTouchEvent(event)
                 if(event.actionMasked==android.view.MotionEvent.ACTION_UP || event.actionMasked==android.view.MotionEvent.ACTION_CANCEL) {
                     val resume=touchingCard;touchingCard=false
-                    if(resume && generation.get()==token && view===this && !accountPanel.showing)scheduleResultExpiry(token)
+                    if(resume && generation.get()==token && view===this)scheduleResultExpiry(token)
                 }
                 return handled
             }
             override fun dispatchKeyEvent(event:android.view.KeyEvent):Boolean {
-                if(event.keyCode==android.view.KeyEvent.KEYCODE_BACK) { if(event.action==android.view.KeyEvent.ACTION_UP) { if(accountPanel.showing) accountPanel.close() else removeNow() }; return true }
+                if(event.keyCode==android.view.KeyEvent.KEYCODE_BACK) { if(event.action==android.view.KeyEvent.ACTION_UP) { if(!closeResultPanel())removeNow() }; return true }
                 return super.dispatchKeyEvent(event)
             }
         }.apply {
             isFocusableInTouchMode=true;setPadding(colors.dp(16),colors.dp(12),colors.dp(16),colors.dp(16));clipChildren=false;clipToPadding=false
-            setOnClickListener { if(accountPanel.showing)accountPanel.close() else removeNow() }
+            setOnClickListener { if(!closeResultPanel())removeNow() }
         }
         val card=resultBar(record,token)
         card.setOnClickListener { }
@@ -171,7 +172,7 @@ class RecognitionBanner(private val service:Context) {
         val merchantIcon=android.widget.ImageView(service).apply {setImageDrawable(colors.pictogram("merchant"));scaleType=android.widget.ImageView.ScaleType.FIT_CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
         merchant.addView(merchantIcon,LinearLayout.LayoutParams(colors.dp(24),colors.dp(24)))
         Thread { val bytes=service.ledger.store.merchantIcon(record.id);val bitmap=bytes?.let {BitmapFactory.decodeByteArray(it,0,it.size,BitmapFactory.Options().apply {inSampleSize=2})}; merchantIcon.post {if(current() && bitmap!=null)merchantIcon.setImageBitmap(bitmap)} }.start()
-        merchant.addView(colors.text("${record.bill.merchant} (${record.bill.category})",14,false).apply { setTextColor(colors.secondary);maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END;contentDescription="${record.bill.merchant}，${record.bill.category}" },LinearLayout.LayoutParams(-2,-2).apply {leftMargin=colors.dp(8)})
+        merchant.addView(colors.text("${record.bill.merchant} · 分类：${record.bill.category}",14,false).apply { setTextColor(colors.secondary);maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END;contentDescription="${record.bill.merchant}，分类：${record.bill.category}";tag="result-merchant-label" },LinearLayout.LayoutParams(-2,-2).apply {leftMargin=colors.dp(8)})
         card.addView(merchant,LinearLayout.LayoutParams(-1,colors.dp(24)))
         card.addView(View(service).apply {setBackgroundColor(if(colors.dark)0xff3e4a45.toInt() else 0xffe5ece9.toInt())},LinearLayout.LayoutParams(-1,colors.dp(1)).apply {topMargin=colors.dp(2);bottomMargin=colors.dp(2)})
         val accountButton=colors.action(name).apply {
@@ -187,6 +188,17 @@ class RecognitionBanner(private val service:Context) {
             setTextColor(colors.ink);background=android.graphics.drawable.InsetDrawable(colors.background(if(colors.dark)0xff2c3632.toInt() else 0xfff2f6f7.toInt(),16),0,colors.dp(4),0,colors.dp(4));setPadding(colors.dp(8),0,colors.dp(8),0)
         }
         actions.addView(accountButton,LinearLayout.LayoutParams(-1,colors.dp(48)))
+        actions.addView(LinearLayout(service).apply { tag="account-menu-host" },LinearLayout.LayoutParams(-1,-2))
+        val categoryButton=colors.action("分类：${record.bill.category}").apply {
+            gravity=Gravity.START or Gravity.CENTER_VERTICAL;textSize=13f;setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.END
+            tag="result-category";contentDescription="当前分类，${record.bill.category}，点击更换"
+            val right=colors.symbol("chevron").apply {setBounds(0,0,colors.dp(12),colors.dp(12))}
+            setCompoundDrawables(null,null,right,null)
+            setTextColor(colors.ink);background=android.graphics.drawable.InsetDrawable(colors.background(if(colors.dark)0xff2c3632.toInt() else 0xfff2f6f7.toInt(),16),0,colors.dp(4),0,colors.dp(4));setPadding(colors.dp(8),0,colors.dp(8),0)
+            setOnClickListener {if(current()) {if(categoryPanel.showing)categoryPanel.close() else showCategoryPanel(record.id,record.uid)}}
+        }
+        actions.addView(categoryButton,LinearLayout.LayoutParams(-1,colors.dp(48)))
+        actions.addView(LinearLayout(service).apply { tag="category-menu-host" },LinearLayout.LayoutParams(-1,-2))
         val error=colors.text("",14).apply {tag="result-error";setTextColor(colors.error);visibility=View.GONE;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
         val note=android.widget.EditText(service).apply {
             tag="result-note";hint="添加备注";textSize=13f
@@ -201,7 +213,7 @@ class RecognitionBanner(private val service:Context) {
             if(record.note.isNotBlank())setText(record.note)
             setOnFocusChangeListener { _,hasFocus ->
                 noteEditing=hasFocus
-                if(hasFocus) {hide?.let(handler::removeCallbacks);hide=null;resultDeadline=Long.MAX_VALUE}
+                if(hasFocus) {accountPanel.close(false);categoryPanel.close(false);hide?.let(handler::removeCallbacks);hide=null;resultDeadline=Long.MAX_VALUE}
                 else if(generation.get()==token && view!=null) scheduleResultExpiry(token)
             }
             addTextChangedListener(object:android.text.TextWatcher {
@@ -231,14 +243,20 @@ class RecognitionBanner(private val service:Context) {
         }
         card.addView(actions,LinearLayout.LayoutParams(-1,-2))
         card.addView(error)
-        card.addView(LinearLayout(service).apply { tag="account-menu-host" },LinearLayout.LayoutParams(-1,-2))
         return card
+    }
+    private fun closeResultPanel():Boolean {
+        if(categoryPanel.showing) {categoryPanel.close();return true}
+        if(accountPanel.showing) {accountPanel.close();return true}
+        return false
     }
     /** Main-thread only: selection keeps the successful result's identity and expiry. */
     fun showAccountPanel(id:Long,uid:String):Boolean {
         if(Looper.myLooper()!=Looper.getMainLooper())return false
         val record=currentResult(id,uid)?:return false
         if(accountPanel.showing)return false
+        categoryPanel.close(false)
+        finishNoteEditing()
         val token=generation.get()
         val defaults=service.ledger.store.channelDefaultAccounts().values.toSet()+listOfNotNull(service.ledger.store.defaultAccount()?.uid)
         val opened=accountPanel.show(service.ledger.store.accounts().sortedByDescending {it.uid in defaults},record.accountUid,cardView?:return false,choose={accountUid ->
@@ -253,6 +271,49 @@ class RecognitionBanner(private val service:Context) {
             // The selection owns focus and lifetime until Back, outside touch, or a choice.
             resultDeadline=Long.MAX_VALUE
             cardView?.requestLayout()
+        }
+        return opened
+    }
+    private fun finishNoteEditing() {
+        val note=cardView?.findViewWithTag<View>("result-note")?:return
+        if(note.hasFocus()) {
+            (service.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+                ?.hideSoftInputFromWindow(note.windowToken,0)
+            note.clearFocus()
+        }
+        view?.requestFocus()
+    }
+    fun showCategoryPanel(id:Long,uid:String):Boolean {
+        if(Looper.myLooper()!=Looper.getMainLooper())return false
+        val record=currentResult(id,uid)?:return false
+        val direction=record.bill.direction?:return false
+        val card=cardView?:return false
+        if(categoryPanel.showing)return false
+        accountPanel.close(false)
+        finishNoteEditing()
+        val token=generation.get()
+        val categories=(net.ankio.ledger.data.BillCategories.builtIn(direction).map {it.first}+
+            service.ledger.store.customCategories().filter {it.direction==direction}.map {it.name}).distinct()
+        val opened=categoryPanel.show(categories,record.bill.category,card,choose={ category ->
+            if(generation.get()!=token || currentResult(id,uid)==null)"此账单提示已结束，请重新打开账单"
+            else runCatching {
+                val saved=service.ledger.store.setRecordCategory(id,uid,category)
+                service.ledger.changed()
+                card.findViewWithTag<TextView>("result-category")?.apply {
+                    text="分类：${saved.bill.category}";contentDescription="当前分类，${saved.bill.category}，点击更换"
+                }
+                card.findViewWithTag<TextView>("result-merchant-label")?.apply {
+                    text="${saved.bill.merchant} · 分类：${saved.bill.category}";contentDescription="${saved.bill.merchant}，分类：${saved.bill.category}"
+                }
+                card.findViewWithTag<TextView>("result-error")?.visibility=View.GONE
+            }.exceptionOrNull()?.let {
+                card.findViewWithTag<TextView>("result-error")?.apply {text="更换分类失败，请重试";visibility=View.VISIBLE}
+                "更换分类失败，请重试"
+            }
+        },closed={if(generation.get()==token)scheduleResultExpiry(token)})
+        if(opened) {
+            hide?.let(handler::removeCallbacks);hide=null;resultDeadline=Long.MAX_VALUE
+            card.requestLayout()
         }
         return opened
     }
@@ -314,7 +375,7 @@ class RecognitionBanner(private val service:Context) {
         "权限" in message -> "权限不足，请检查设置"
         else -> message.replace("\n"," ").take(19)+"…"
     }
-    private fun clearOverlay() { hide?.let(handler::removeCallbacks);hide=null;noteEditing=false;accountPanel.close(false);view?.let { it.animate().cancel();try { windows.removeViewImmediate(it) } catch(_:Exception) {} };view=null;cardView=null }
+    private fun clearOverlay() { hide?.let(handler::removeCallbacks);hide=null;noteEditing=false;accountPanel.close(false);categoryPanel.close(false);view?.let { it.animate().cancel();try { windows.removeViewImmediate(it) } catch(_:Exception) {} };view=null;cardView=null }
     fun removeNow() { generation.incrementAndGet();clearOverlay();live.cancel();nativeDelivery=false;resultIdentity=null;resultDeadline=0 }
     fun close() { val token=generation.incrementAndGet();handler.post { if(generation.get()==token)removeNow() } }
 }

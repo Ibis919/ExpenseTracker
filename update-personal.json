@@ -1,5 +1,5 @@
 {
-  "version": "0.14.17",
-  "notes": "修复摇一摇成功卡片的备注栏：在支付渠道下面单独显示一行，可直接填写并保存到该笔账单，编辑时不会自动收起。",
-  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.17/JiYiBi-0.14.17-arm64.apk"
+  "version": "0.14.18",
+  "notes": "摇一摇识别成功卡片新增分类选择行，在支付渠道下、备注上方。可直接选分类并保存到这笔账单。",
+  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.18/JiYiBi-0.14.18-arm64.apk"
 }

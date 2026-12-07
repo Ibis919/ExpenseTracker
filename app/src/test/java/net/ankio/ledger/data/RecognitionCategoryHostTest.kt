@@ -56,6 +56,36 @@ class RecognitionCategoryHostTest {
         assertEquals(2_756L, shopping.getLong("amount"))
     }
 
+    @Test fun postedCategoryEditPersistsOnlyCategoryAndMovesItsStatistics() {
+        val record=save(bill("餐饮",Direction.EXPENSE),Source.MANUAL)
+        val custom=CustomCategory("宠物",Direction.EXPENSE)
+        assertTrue(store.addCategory(custom))
+        val updated=store.setRecordCategory(record.id,record.uid,custom.name)
+
+        assertEquals(custom.name,updated.bill.category)
+        assertEquals(updated,store.get(record.id))
+        assertEquals(record.bill.copy(category=custom.name),updated.bill)
+        assertEquals(record.capture,updated.capture)
+        assertEquals(record.accountUid,updated.accountUid)
+        assertEquals(record.accountEffect,updated.accountEffect)
+        val categories=LedgerReadView(store).summary("2026-10").getJSONArray("categories")
+        assertEquals(1,categories.length())
+        assertEquals(custom.name,categories.getJSONObject(0).getString("name"))
+        assertEquals(1,categories.getJSONObject(0).getInt("count"))
+        assertEquals(689L,categories.getJSONObject(0).getLong("amount"))
+
+        store.deleteCategory(custom)
+        assertEquals(custom.name,store.get(record.id)?.bill?.category)
+        assertTrue(runCatching {store.setRecordCategory(record.id,record.uid,custom.name)}.isFailure)
+        assertTrue(runCatching {store.setRecordCategory(record.id,"stale-uid","购物")}.isFailure)
+        assertEquals(custom.name,store.get(record.id)?.bill?.category)
+        assertTrue(runCatching {store.setRecordCategory(record.id,record.uid,"工资")}.isFailure)
+        assertTrue(runCatching {store.setRecordCategory(Long.MAX_VALUE,record.uid,"购物")}.isFailure)
+        val income=save(bill("工资",Direction.INCOME),Source.MANUAL)
+        assertTrue(runCatching {store.setRecordCategory(income.id,income.uid,"购物")}.isFailure)
+        assertEquals("奖金",store.setRecordCategory(income.id,income.uid,"奖金").bill.category)
+    }
+
     @Test fun exactCategoriesMustStillBeConfiguredForTheBillsDirection() {
         val alias = CustomCategory("购物消费", Direction.EXPENSE)
         val income = CustomCategory("闲置出售", Direction.INCOME)

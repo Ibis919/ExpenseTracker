@@ -1238,6 +1238,20 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         } finally { db.endTransaction() }
     }
 
+    /** Category changes are limited to the configured categories for this posted bill's direction. */
+    @Synchronized fun setRecordCategory(id:Long,uid:String,category:String):LedgerRecord {
+        val current=requireNotNull(get(id)) { "账单已不存在" }
+        require(current.uid==uid && current.state==RecordState.POSTED) { "账单已变更，请重新打开" }
+        val direction=requireNotNull(current.bill.direction) { "账单方向不明确" }
+        val allowed=BillCategories.builtIn(direction).map { it.first }+
+            customCategories().filter { it.direction==direction }.map { it.name }
+        require(category in allowed) { "分类不可用" }
+        if(current.bill.category==category)return current
+        check(writableDatabase.update("records",ContentValues().apply { put("category",category) },
+            "id=? AND uid=? AND state='POSTED'",arrayOf(id.toString(),uid))==1) { "账单已变更，请重新打开" }
+        return requireNotNull(get(id))
+    }
+
     /**
      * The note typed on the capture result card. Only the note column changes, so the
      * amount, direction, account and capture provenance all stay exactly as posted.
