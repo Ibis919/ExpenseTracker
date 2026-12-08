@@ -1,5 +1,5 @@
 {
-  "version": "0.14.19",
-  "notes": "修复摇一摇误触留下未识别账单：页面没有账单特征时直接丢弃识别任务，不产生账本卡片或统计。含付款/账单线索但识别失败时仍可重试。",
-  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.19/JiYiBi-0.14.19-arm64.apk"
+  "version": "0.14.20",
+  "notes": "修复摇一摇误触留下未识别账单：没有账单特征的页面直接丢弃识别任务；含付款/账单线索但暂未识别的页面仍可重试。更新清单与此版本标签一致。",
+  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.20/JiYiBi-0.14.20-arm64.apk"
 }

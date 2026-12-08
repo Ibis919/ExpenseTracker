@@ -24,7 +24,7 @@ PUBLIC_DOCS = {'docs/personal-migration.md', 'docs/releases/v0.14.1.md', 'docs/r
                'docs/releases/v0.14.9.md', 'docs/releases/v0.14.10.md', 'docs/releases/v0.14.11.md',
                'docs/releases/v0.14.12.md', 'docs/releases/v0.14.13.md', 'docs/releases/v0.14.14.md',
                'docs/releases/v0.14.15.md', 'docs/releases/v0.14.16.md', 'docs/releases/v0.14.17.md',
-               'docs/releases/v0.14.18.md', 'docs/releases/v0.14.19.md'}
+               'docs/releases/v0.14.18.md', 'docs/releases/v0.14.19.md', 'docs/releases/v0.14.20.md'}
 PRIVATE_PARTS = {'build', 'node_modules', '__pycache__', '.gradle', '.kotlin', '.tools', '.git', 'keystore'}
 PRIVATE_SUFFIXES = {'.log', '.pyc', '.apk', '.aab', '.jks', '.keystore', '.db', '.sqlite',
                     '.sqlite3', '.hprof', '.pem', '.p12', '.pfx'}
