@@ -8,6 +8,7 @@ import kotlinx.coroutines.*
 import net.ankio.ledger.ocr.*
 import net.ankio.ledger.capture.CaptureProcessor
 import net.ankio.ledger.core.Source
+import net.ankio.ledger.data.IngestResult
 import net.ankio.ledger.data.RecognitionTasks
 import net.ankio.ledger.data.RecognitionDiagnostics
 import net.ankio.ledger.ui.MainActivity
@@ -100,6 +101,27 @@ class RecognitionTaskTest {
                 scenario.recreate();web.ready()
                 web.await("document.querySelector('#record-panel').open && document.querySelector('#capture-preview').hidden")
         } finally { finish.complete(Unit);job.cancelAndJoin();app.tasks.delete(id);bitmap.recycle();app.recognitionSession.invalidate();app.changed() }
+        }
+    }
+
+    @Test fun unrelatedShakeTextIsDiscardedButBillLookingFailureKeepsRetryCard()=runBlocking {
+        val unrelatedId=app.tasks.create(Source.OCR,"shake")
+        val billId=app.tasks.create(Source.OCR,"shake")
+        val bitmap=Bitmap.createBitmap(10,10,Bitmap.Config.ARGB_8888)
+        val before=app.store.all().map { it.uid }.toSet()
+        fun processor(rawText:String)=CaptureProcessor(app,OcrClient(app,SyntheticRecognitionBackend { _,_,_,_ ->
+            JSONObject().put("choices",JSONArray().put(JSONObject().put("message",JSONObject().put("content",
+                JSONObject().put("is_bill",false).put("raw_text",rawText).toString()))))
+        }))
+        try {
+            assertEquals(IngestResult.Ignored,processor("聊天消息和联系人列表").process(bitmap,Source.OCR,"shake",unrelatedId) { true })
+            assertFalse(app.tasks.exists(unrelatedId))
+            assertEquals(IngestResult.Ignored,processor("微信支付成功 金额 28.50元").process(bitmap,Source.OCR,"shake",billId) { true })
+            assertTrue(app.tasks.exists(billId))
+            assertEquals("NO_BILL",app.tasks.status(billId))
+            assertEquals(before,app.store.all().map { it.uid }.toSet())
+        } finally {
+            app.tasks.delete(unrelatedId);app.tasks.delete(billId);bitmap.recycle();app.recognitionSession.invalidate();app.changed()
         }
     }
 

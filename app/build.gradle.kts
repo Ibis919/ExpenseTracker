@@ -60,8 +60,8 @@ android {
         applicationId = "com.ibis.expense.personal"
         minSdk = 30
         targetSdk = 36
-        versionCode = 52
-        versionName = "0.14.18"
+        versionCode = 53
+        versionName = "0.14.19"
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
         buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
         testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
