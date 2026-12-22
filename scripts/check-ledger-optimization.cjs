@@ -7,7 +7,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  try{
   for(const reducedMotion of ['no-preference','reduce']){
    const page=await browser.newPage({viewport:{width:393,height:852},reducedMotion}),errors=[];
-   page.on('pageerror',e=>errors.push(e.message));await page.route('https://**',r=>r.abort());
+   page.on('pageerror',e=>errors.push(e.message));page.on('dialog',async dialog=>{assert.match(dialog.message(),/检查这笔账单/);await dialog.accept()});await page.route('https://**',r=>r.abort());
    await page.addInitScript(()=>{
     const at=Date.now();window.calls={snapshot:0,page:0,details:0};window.fixtureRevision='1';window.fixtureTick=0;
     window.fixtureRows=Array.from({length:450},(_,i)=>({id:450-i,uid:'fixture-'+i,merchant:'合成商户'+i,category:'餐饮',amountCents:1500,direction:'EXPENSE',occurredAt:at,state:'POSTED',source:'MANUAL',note:'',historyRevision:'0',hasScreenshot:false}));
