@@ -61,8 +61,119 @@ class LedgerWebBridgeTest {
         } finally { if (id > 0) app.store.delete(id) }
     }
 
+    @Test fun manualSaveKeepsEmptyCategoryPostedAndVisibleInUncategorizedView() = withBridge { bridge ->
+        val data=input().put("merchant","项目名称测试").put("category","")
+        val saved=JSONObject(bridge.save(data.toString()))
+        assertTrue(saved.toString(),saved.getBoolean("ok"))
+        val id=saved.getLong("id")
+        try {
+            val record=app.store.get(id)!!
+            assertEquals("",record.bill.category)
+            assertEquals(RecordState.POSTED,record.state)
+            val month=java.text.SimpleDateFormat("yyyy-MM",java.util.Locale.ROOT).format(java.util.Date(record.bill.occurredAt))
+            val listed=JSONObject(bridge.uncategorizedRecords(month,"EXPENSE",0))
+            assertTrue(listed.toString(),listed.getBoolean("ok"))
+            assertTrue((0 until listed.getJSONArray("records").length()).any { listed.getJSONArray("records").getJSONObject(it).getLong("id")==id })
+            assertEquals("",app.store.get(id)!!.bill.category)
+        } finally { app.store.delete(id) }
+    }
+    @Test fun categoryCompletionUndoPreservesLatestCoreFieldsAndRejectsReplay() = withBridge { bridge ->
+        val data=input().put("category","")
+        val id=JSONObject(bridge.save(data.toString())).getLong("id")
+        try {
+            val original=app.store.get(id)!!
+            val edited=JSONObject(bridge.save(data.put("id",id).put("category","餐饮")
+                .put("amount","56.78").put("merchant","补分类时更新项目").put("direction","INCOME")
+                .put("occurredAt",original.bill.occurredAt-60_000).put("note","更新备注").toString()))
+            assertTrue(edited.toString(),edited.getBoolean("ok"))
+            val saved=app.store.get(id)!!
+            val token=edited.getJSONObject("categoryUndo").getString("token")
+            assertTrue(JSONObject(bridge.undoCategory(token)).getBoolean("ok"))
+            assertEquals(saved.copy(bill=saved.bill.copy(category="")),app.store.get(id))
+            assertEquals(original.uid,app.store.get(id)!!.uid)
+            assertFalse(JSONObject(bridge.undoCategory(token)).getBoolean("ok"))
+        } finally { app.store.delete(id) }
+    }
+
+    @Test fun categoryUndoRejectsConcurrentNoteEditWithoutOverwritingIt() = withBridge { bridge ->
+        val data=input().put("category","")
+        val id=JSONObject(bridge.save(data.toString())).getLong("id")
+        try {
+            val completed=JSONObject(bridge.save(data.put("id",id).put("category","餐饮").toString()))
+            val token=completed.getJSONObject("categoryUndo").getString("token")
+            val current=app.store.get(id)!!
+            app.store.setNote(id,current.uid,"并发保存的备注")
+            val beforeUndo=app.store.get(id)!!
+            assertFalse(JSONObject(bridge.undoCategory(token)).getBoolean("ok"))
+            assertEquals(beforeUndo,app.store.get(id))
+            assertEquals("餐饮",app.store.get(id)!!.bill.category)
+        } finally { app.store.delete(id) }
+    }
+
+    @Test fun uncategorizedSnapshotsKeepScopeKeysCountsAndRevisionReset() = withBridge { bridge ->
+        val ids=mutableListOf<Long>()
+        try {
+            val read=net.ankio.ledger.data.LedgerReadView(app.store)
+            val june=read.window("2025-06").start+86_400_000
+            val july=read.window("2025-07").start+86_400_000
+            fun save(at:Long,category:String,direction:String="EXPENSE"):Long {
+                val id=JSONObject(bridge.save(input().put("occurredAt",at).put("category",category)
+                    .put("direction",direction).toString())).getLong("id")
+                ids+=id;return id
+            }
+            val empty=save(june,"")
+            val namedUncategorized=save(june,"未分类")
+            val namedSentinel=save(june,"__UNCATEGORIZED__")
+            val categorized=save(june,"其他")
+            val nextMonth=save(july,"")
+            val income=save(june,"","INCOME")
+            val normal=JSONObject(bridge.snapshotFirst("2025-06","","EXPENSE",""))
+            val pending=JSONObject(bridge.snapshotUncategorizedFirst("2025-06","EXPENSE",normal.getString("viewKey")))
+            assertTrue(pending.toString(),pending.getBoolean("ok"))
+            assertFalse(pending.optBoolean("unchanged"))
+            fun shown(result:JSONObject)=result.getJSONArray("records").let { rows ->
+                (0 until rows.length()).map { rows.getJSONObject(it).getLong("id") }.toSet()
+            }
+            assertTrue(empty in shown(pending))
+            assertFalse(categorized in shown(pending))
+            assertFalse(namedUncategorized in shown(pending))
+            assertFalse(namedSentinel in shown(pending))
+            assertFalse(nextMonth in shown(pending))
+            assertFalse(income in shown(pending))
+            assertTrue(JSONObject(bridge.snapshotUncategorizedFirst("2025-06","EXPENSE",pending.getString("viewKey"))).getBoolean("unchanged"))
+            assertTrue(nextMonth in shown(JSONObject(bridge.snapshotUncategorizedFirst("2025-07","EXPENSE",pending.getString("viewKey")))))
+            assertTrue(income in shown(JSONObject(bridge.snapshotUncategorizedFirst("2025-06","INCOME",pending.getString("viewKey")))))
+            val count=JSONObject(bridge.uncategorizedCount("2025-06","EXPENSE")).getInt("count")
+            val saved=JSONObject(bridge.save(input(empty).put("occurredAt",june).toString()))
+            assertEquals(count-1,JSONObject(bridge.uncategorizedCount("2025-06","EXPENSE")).getInt("count"))
+            val stale=JSONObject(bridge.uncategorizedPage("2025-06","EXPENSE",june,empty,pending.getString("dataRevision")))
+            assertTrue(stale.getBoolean("reset"))
+            assertTrue(JSONObject(bridge.undoCategory(saved.getJSONObject("categoryUndo").getString("token"))).getBoolean("ok"))
+            assertEquals(count,JSONObject(bridge.uncategorizedCount("2025-06","EXPENSE")).getInt("count"))
+            val bucket=JSONObject(bridge.statistics("2025-06")).getJSONObject("summary").getJSONArray("categories").let { rows ->
+                (0 until rows.length()).map { rows.getJSONObject(it) }.single {
+                    it.getString("direction")=="EXPENSE" && it.getString("category")==""
+                }
+            }
+            assertEquals("未分类",bucket.getString("name"))
+            assertTrue(empty in shown(JSONObject(bridge.statisticsRecords("2025-06",bucket.getString("category"),"EXPENSE",0))))
+            for((category,id) in listOf("" to empty,"未分类" to namedUncategorized,"__UNCATEGORIZED__" to namedSentinel)) {
+                val detail=shown(JSONObject(bridge.statisticsRecords("2025-06",category,"EXPENSE",0)))
+                assertTrue(id in detail)
+                assertEquals(setOf(id),detail.intersect(setOf(empty,namedUncategorized,namedSentinel)))
+                val edited=JSONObject(bridge.save(input(id).put("occurredAt",june).put("category",category).toString()))
+                assertTrue(edited.toString(),edited.getBoolean("ok"))
+                assertEquals(category,app.store.get(id)!!.bill.category)
+            }
+        } finally { ids.forEach(app.store::delete) }
+    }
+
     @Test fun malformedNumbersTypesEnumsLengthsAndMissingRecordsAreRejected() = withBridge { bridge ->
         val invalid = listOf(
+            input().apply { remove("draftUid") },
+            input().put("draftUid",JSONObject.NULL),
+            input().put("draftUid","not-a-uuid"),
+            input().put("draftUid",42),
             input().put("id", 0.5),
             input().put("id", "0"),
             input().put("id", -1),
@@ -167,7 +278,37 @@ class LedgerWebBridgeTest {
         } finally { app.store.delete(record.id) }
     }
 
-    private fun input(id: Long = 0) = JSONObject().put("id", id).put("amount", "12.34")
+    @Test fun lostCreateResponseReturnsOriginalIdWithoutReplayingChangedFieldsOrDeletion() = withBridge { bridge ->
+        val data=input().put("category","")
+        val uid=data.getString("draftUid")
+        var id=0L
+        try {
+            fun losingBridgeCall() {
+                val committed=JSONObject(bridge.save(data.toString()))
+                assertTrue(committed.toString(),committed.getBoolean("ok"))
+                id=committed.getLong("id")
+                throw IllegalStateException("response lost after native commit")
+            }
+            try { losingBridgeCall();fail("Expected the injected response failure") }
+            catch(error:IllegalStateException) { assertEquals("response lost after native commit",error.message) }
+            val original=app.store.get(id)!!
+            val retry=JSONObject(bridge.save(data.put("merchant","重试修改，不应覆盖").put("amount","56.78")
+                .put("category","餐饮").toString()))
+            assertTrue(retry.toString(),retry.getBoolean("ok"))
+            assertEquals(id,retry.getLong("id"))
+            assertEquals(original,app.store.get(id))
+            assertEquals(1,app.store.all().count { it.uid==uid })
+            assertTrue(app.store.softDelete(id))
+            assertFalse(JSONObject(bridge.save(data.toString())).getBoolean("ok"))
+            assertTrue(app.store.undoDelete(id))
+            assertEquals(id,JSONObject(bridge.save(data.toString())).getLong("id"))
+            app.store.delete(id)
+            assertFalse(JSONObject(bridge.save(data.toString())).getBoolean("ok"))
+            assertFalse(app.store.all().any { it.uid==uid })
+        } finally { if(id>0)app.store.delete(id) }
+    }
+
+    private fun input(id: Long = 0) = JSONObject().put("id", id).put("draftUid",java.util.UUID.randomUUID().toString()).put("amount", "12.34")
         .put("direction", "EXPENSE").put("merchant", "桥接合成测试商户")
         .put("category", "餐饮").put("occurredAt", System.currentTimeMillis())
         .put("note", "测试备注").put("confirmDuplicate", false)

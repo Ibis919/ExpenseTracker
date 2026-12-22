@@ -1,5 +1,5 @@
 {
-  "version": "0.14.20",
-  "notes": "修复摇一摇误触留下未识别账单：没有账单特征的页面直接丢弃识别任务；含付款/账单线索但暂未识别的页面仍可重试。更新清单与此版本标签一致。",
-  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.20/JiYiBi-0.14.20-arm64.apk"
+  "version": "0.14.21",
+  "notes": "新增先记后补：金额和项目名称即可保存，分类可稍后补；首页待整理查看未分类账单，补分类后支持撤销；未分类独立统计并与 CSV 兼容；同一草稿重试不会重复入账。",
+  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.21/JiYiBi-0.14.21-arm64.apk"
 }

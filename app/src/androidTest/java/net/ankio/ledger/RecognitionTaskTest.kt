@@ -145,7 +145,7 @@ class RecognitionTaskTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario -> scenario.onActivity { activity ->
                 val bridge=LedgerWebBridge(activity)
-                val input=JSONObject().put("id",0).put("recognitionTaskId",id).put("merchant","补录-${UUID.randomUUID()}")
+                val input=JSONObject().put("id",0).put("draftUid",UUID.randomUUID().toString()).put("recognitionTaskId",id).put("merchant","补录-${UUID.randomUUID()}")
                     .put("category","其他").put("amount","12.34").put("direction","EXPENSE").put("occurredAt",System.currentTimeMillis()).put("note","")
                 val saved=JSONObject(bridge.save(input.toString()));assertTrue(saved.toString(),saved.getBoolean("ok"));recordId=saved.getLong("id")
                 assertEquals("SUCCEEDED",app.tasks.status(id))

@@ -49,6 +49,16 @@ class LedgerCsvImportTest {
         assertEquals(3,target.all().size)
         assertEquals(0L,target.all().single { it.uid==full.uid }.bill.amountCents)
     }
+    @Test fun uncategorizedCategorySurvivesGeneralAndQianjiImportWithoutDefaultingToOther() {
+        for(format in LedgerCsvExport.Format.entries) {
+            val source=record().copy(bill=record().bill.copy(category=""))
+            val imported=read(csv(listOf(source),format))
+            assertTrue(imported.errors.toString(),imported.errors.isEmpty())
+            assertEquals("",imported.records.single().bill.category)
+            val target=store();assertEquals(1,LedgerCsvImport.apply(target,imported).imported)
+            assertEquals("",target.all().single().bill.category)
+        }
+    }
 
     @Test fun repeatedImportAndNativeOrderIdentitySkipWithoutOverwritingLocalEdits() {
         val target=store();val source=record();val document=read(csv(listOf(source)))

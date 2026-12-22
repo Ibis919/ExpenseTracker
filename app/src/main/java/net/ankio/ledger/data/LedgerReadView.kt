@@ -31,7 +31,7 @@ class LedgerReadView(private val store:LedgerStore) {
         val start=c.timeInMillis;c.add(Calendar.MONTH,1);val end=c.timeInMillis
         c.add(Calendar.MONTH,-2);return Window(start,end,c.timeInMillis)
     }
-    fun records(month:String,search:String="",offset:Int=0,limit:Int=200,direction:String="",category:String="",beforeAt:Long?=null,beforeId:Long?=null,tag:String="",statistical:Boolean=false):JSONObject {
+    fun records(month:String,search:String="",offset:Int=0,limit:Int=200,direction:String="",category:String?=null,beforeAt:Long?=null,beforeId:Long?=null,tag:String="",statistical:Boolean=false):JSONObject {
         val w=window(month);require(search.length<=200 && offset in 0..1_000_000 && limit in 1..200)
         require((beforeAt==null)==(beforeId==null))
         if(beforeAt!=null)require(beforeAt>0 && beforeId!!>0 && offset==0)
@@ -45,8 +45,8 @@ class LedgerReadView(private val store:LedgerStore) {
             val term="%"+search.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%";repeat(5){args+=term} }
         if(direction.isNotBlank()) { where.append(if(direction=="EXPENSE")" AND (r.direction=? OR r.direction IS NULL)" else " AND r.direction=?");args+=direction }
         if(tag.isNotEmpty()) { where.append(" AND r.state='POSTED' AND instr(r.tags,?)>0");args+=BillTags.toStorage(listOf(tag)) }
-        if(category.isNotBlank()) { where.append(" AND r.category=?");args+=category }
-        if(category.isNotBlank())where.append(" AND r.state='POSTED'")
+        // null means no category filter; every string (including empty) is literal user data.
+        if(category!=null) { where.append(" AND r.category=? AND r.state='POSTED'");args+=category }
         if(beforeAt!=null) {
             where.append(" AND (r.occurred_at<? OR (r.occurred_at=? AND r.id<?))")
             args+=beforeAt.toString();args+=beforeAt.toString();args+=beforeId.toString()
@@ -96,7 +96,8 @@ class LedgerReadView(private val store:LedgerStore) {
         }
         result.put("totals",totals(w.start,w.end));result.put("previous",totals(w.previous,w.start))
         val categories=JSONArray();store.readableDatabase.rawQuery("SELECT direction,category,SUM($amount),COUNT(*) FROM records r WHERE state='POSTED' AND occurred_at>=? AND occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$statisticalScope GROUP BY direction,category ORDER BY SUM($amount) DESC",arrayOf(w.start.toString(),w.end.toString())).use { c ->
-            while(c.moveToNext())categories.put(JSONObject().put("direction",c.getString(0)).put("name",c.getString(1)).put("amount",c.getLong(2)).put("count",c.getInt(3)))
+            while(c.moveToNext())categories.put(JSONObject().put("direction",c.getString(0)).put("name",c.getString(1).ifEmpty { "未分类" })
+                .put("category",c.getString(1)).put("amount",c.getLong(2)).put("count",c.getInt(3)))
         };result.put("categories",categories)
         val days=JSONArray();store.readableDatabase.rawQuery("SELECT strftime('%d',occurred_at/1000,'unixepoch','localtime'),direction,SUM($amount) FROM records r WHERE state='POSTED' AND occurred_at>=? AND occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)$statisticalScope GROUP BY 1,2 ORDER BY 1",arrayOf(w.start.toString(),w.end.toString())).use { c ->
             while(c.moveToNext())days.put(JSONObject().put("day",c.getString(0).toInt()).put("direction",c.getString(1)).put("amount",c.getLong(2)))

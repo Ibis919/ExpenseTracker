@@ -9,6 +9,15 @@ import java.io.OutputStream
 import java.util.Locale
 
 class LedgerCsvExportTest {
+    @Test fun uncategorizedIsExportedAsAnEmptyCategoryWithoutBecomingOther() {
+        val unclassified=record().copy(bill=record().bill.copy(category=""))
+        for(format in LedgerCsvExport.Format.entries) {
+            val rows=parse(export(listOf(unclassified),format).second)
+            val values=rows[0].zip(rows[1]).toMap()
+            assertEquals("",values["分类"])
+        }
+    }
+
     @Test fun tagsExportWithoutChangingCategoryOrAmountAndWithoutALegacyReimbursementColumn() {
         val bill=record().copy(tags=listOf("项目A","出差\"交通"))
         val rows=parse(export(listOf(bill),LedgerCsvExport.Format.GENERAL).second)
@@ -18,6 +27,7 @@ class LedgerCsvExportTest {
         assertEquals(bill.bill.category,values["分类"])
         assertEquals("128.01",values["金额"])
     }
+
 
     private val january = 1_768_435_200_000L
     private val march = 1_773_532_800_000L

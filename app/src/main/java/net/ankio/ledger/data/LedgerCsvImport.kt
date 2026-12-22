@@ -136,7 +136,7 @@ object LedgerCsvImport {
         val tags=f["标签"]?.let(BillTags::decode) ?: emptyList()
         // Older exports carried a 需要报销 column; it stays accepted and ignored.
         return LedgerRecord(uid=uid,capture=Capture(source,field("来源应用"),"",date(field("录入时间"))),
-            bill=ParsedBill(amount,direction,field("商户").ifBlank { "未命名商户" },field("分类").ifBlank { "其他" },
+            bill=ParsedBill(amount,direction,field("商户").ifBlank { "未命名商户" },field("分类"),
                 date(field("时间")),field("交易订单号",160).ifBlank { null },true,"",explicit,refund),
             state=RecordState.POSTED,note=field("备注",500),tags=tags-BillTags.LEGACY_REIMBURSEMENT)
     }
@@ -153,7 +153,7 @@ object LedgerCsvImport {
         val merchant=Regex("^商户：([^；]*)").find(rawNote)?.groupValues?.get(1).orEmpty().ifBlank { "导入账单" }
         val transaction=Regex("(?:^|；)交易订单号：([^；]+)").find(rawNote)?.groupValues?.get(1)
         val at=date(f.getValue("时间"))
-        val category=listOf(f.getValue("分类"),f.getValue("二级分类")).filter { it.isNotBlank() }.joinToString("/").ifBlank { "其他" }
+        val category=listOf(f.getValue("分类"),f.getValue("二级分类")).filter { it.isNotBlank() }.joinToString("/")
         val note=buildList {
             if(rawNote.isNotBlank())add(rawNote)
             if(f.getValue("标签").isNotBlank())add("标签：${f.getValue("标签")}")

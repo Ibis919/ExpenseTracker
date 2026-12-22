@@ -38,7 +38,7 @@ sealed class IngestResult {
 
 data class DeletedRecord(val id:Long,val expiresAt:Long)
 
-class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 15) {
+class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 16) {
     private fun imageOwner(id: Long) = "ledger:$name:$id"
     private fun historyOwner(id: Long, sequence: Int) = if (sequence == 1) imageOwner(id) else "ledger:$name:$id:history:$sequence"
     override fun onOpen(db:SQLiteDatabase) {
@@ -90,10 +90,11 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         createIdentitiesAndUndo(db)
         AccountPostings.create(db)
         AccountTransfers.createSchema(db)
+        createRecordRevisions(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..14 && newVersion==15) { "Unsupported database migration $oldVersion → $newVersion" }
+        check(oldVersion in 1..15 && newVersion==16) { "Unsupported database migration $oldVersion → $newVersion" }
         if(oldVersion<13)upgradeLegacy(db,oldVersion,13)
         if(oldVersion<14) {
             AccountPostings.create(db)
@@ -103,6 +104,20 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             generateSequence { if(c.moveToNext()) c.getString(1) else null }.any { it == "frame_hash" }
         }
         if(!hasFrameHash) db.execSQL("ALTER TABLE capture_history ADD COLUMN frame_hash TEXT")
+        createRecordRevisions(db)
+    }
+
+    private fun createRecordRevisions(db:SQLiteDatabase) {
+        val columns=db.rawQuery("PRAGMA table_info(records)",null).use { c -> buildSet { while(c.moveToNext())add(c.getString(1)) } }
+        if("edit_revision" !in columns)db.execSQL("ALTER TABLE records ADD COLUMN edit_revision INTEGER NOT NULL DEFAULT 0")
+        // All writers, including narrow note/tag/refund updates, invalidate a category undo.
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS records_edit_revision AFTER UPDATE ON records
+            WHEN NEW.edit_revision=OLD.edit_revision BEGIN
+                UPDATE records SET edit_revision=OLD.edit_revision+1 WHERE id=NEW.id;
+            END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS deletion_edit_revision AFTER INSERT ON record_deletions BEGIN
+            UPDATE records SET edit_revision=edit_revision+1 WHERE id=NEW.record_id;
+            END""")
     }
 
     private fun upgradeLegacy(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
@@ -331,7 +346,8 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
                 db.insertOrThrow("capture_events", null, ContentValues().apply {
                     put("event_key", eventKey); put("received_at", capture.receivedAt)
                 })
-                db.delete("capture_events", "received_at < ?", arrayOf((capture.receivedAt - 7 * 86_400_000L).toString()))
+                // Manual draft receipts are permanent tombstones, not expiring capture events.
+                db.delete("capture_events", "received_at < ? AND event_key NOT LIKE 'manual-draft:%'", arrayOf((capture.receivedAt - 7 * 86_400_000L).toString()))
             }
             if (bill.refund != null) {
                 val result = ingestRefund(db, capture, bill, screenshot, requireReview, merchantIcon)
@@ -597,8 +613,39 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }.mapNotNull { record -> TransactionRejection.reason(record.capture.text)?.let { record.id to it } }
         .toMap().also { drafts -> drafts.keys.forEach(::delete) }
 
+    /** A draft UUID is a creation receipt, never an instruction to update an existing bill.
+     * SQLite serializes independent helpers/processes; the receipt and all save effects commit together.
+     * Keep the receipt after deletion so an old recovered draft cannot resurrect the bill. */
     @Synchronized
-    fun saveEdited(record: LedgerRecord, selectedAccountUid:String?=null, accountSelectionSpecified:Boolean=false): LedgerRecord {
+    fun saveManualDraft(draftUid:String,record:LedgerRecord,selectedAccountUid:String?=null,
+        accountSelectionSpecified:Boolean=false):LedgerRecord {
+        require(Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").matches(draftUid)) { "草稿标识无效" }
+        require(record.id==0L && record.capture.source==Source.MANUAL) { "仅新建手动账单可使用草稿凭据" }
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            val key="manual-draft:$draftUid"
+            if(hasCaptureEvent(key)) {
+                val id=db.rawQuery("SELECT id FROM records WHERE uid=?",arrayOf(draftUid)).use {
+                    if(it.moveToFirst())it.getLong(0) else null
+                }
+                val saved=requireNotNull(id?.let(::get)) { "该草稿的账单已删除，请明确新建另一笔账单" }
+                db.setTransactionSuccessful()
+                return saved
+            }
+            db.insertOrThrow("capture_events",null,ContentValues().apply {
+                put("event_key",key);put("received_at",System.currentTimeMillis())
+            })
+            val saved=saveEdited(record.copy(uid=draftUid),selectedAccountUid,accountSelectionSpecified)
+            db.setTransactionSuccessful()
+            return saved
+        } finally { db.endTransaction() }
+    }
+
+    @Synchronized
+    fun saveEdited(record: LedgerRecord, selectedAccountUid:String?=null, accountSelectionSpecified:Boolean=false,
+        draftUid:String?=null): LedgerRecord {
+        if(draftUid!=null)return saveManualDraft(draftUid,record,selectedAccountUid,accountSelectionSpecified)
         BillTags.validate(record.tags)
         require(BillTags.LEGACY_REIMBURSEMENT !in record.tags) { "报销标签已停用，请删除该标签后保存" }
         val amount = record.bill.amountCents
@@ -636,7 +683,40 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             linkMerchantIcon(db, id, posted.bill.merchant, null)
             pruneIcon(db, previousKey)
             db.setTransactionSuccessful()
-            return requireNotNull(get(id))
+            val saved=requireNotNull(get(id))
+            if(previous?.state==RecordState.POSTED && previous.bill.category.isEmpty() && saved.bill.category.isNotEmpty()) {
+                categoryUndo=CategoryUndo(UUID.randomUUID().toString(),id,saved.uid,previous.bill.category,
+                    saved.bill.category,recordRevision(id),System.currentTimeMillis()+UNDO_WINDOW_MS)
+            }
+            return saved
+        } finally { db.endTransaction() }
+    }
+
+    /** A single-use, short-lived receipt; no old bill snapshot is retained or replayed. */
+    data class CategoryUndo(val token:String,val id:Long,val uid:String,val originalCategory:String,
+        val expectedCategory:String,val revision:Long,val expiresAt:Long)
+    private var categoryUndo:CategoryUndo?=null
+
+    @Synchronized fun pendingCategoryUndo(now:Long=System.currentTimeMillis()):CategoryUndo? =
+        categoryUndo?.takeIf { it.expiresAt>now }.also { if(it==null)categoryUndo=null }
+
+    private fun recordRevision(id:Long):Long = readableDatabase.rawQuery(
+        "SELECT edit_revision FROM records WHERE id=?",arrayOf(id.toString())).use { check(it.moveToFirst());it.getLong(0) }
+
+    /** Compare the receipt against the live row, then update only the category, never the bill. */
+    @Synchronized fun undoRecordCategory(token:String,now:Long=System.currentTimeMillis()):Boolean {
+        val undo=pendingCategoryUndo(now) ?: return false
+        if(undo.token!=token)return false
+        categoryUndo=null
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            val changed=db.update("records",ContentValues().apply { put("category",undo.originalCategory) },
+                "id=? AND uid=? AND state='POSTED' AND category=? AND edit_revision=? AND "+
+                    "NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=records.id)",
+                arrayOf(undo.id.toString(),undo.uid,undo.expectedCategory,undo.revision.toString()))==1
+            db.setTransactionSuccessful()
+            return changed
         } finally { db.endTransaction() }
     }
 

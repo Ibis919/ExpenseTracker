@@ -18,9 +18,9 @@ import java.util.UUID
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class ScreenshotStorageHostTest {
     private val context=RuntimeEnvironment.getApplication()
-    private val namespace="test-images-${UUID.randomUUID()}"
-    private val ledgerName="$namespace-ledger.db"
-    private val taskName="$namespace-task.db"
+    private val namespace="ti-${UUID.randomUUID().toString().take(8)}"
+    private val ledgerName="$namespace-l.db"
+    private val taskName="$namespace-t.db"
 
     init {
         // Robolectric's sandbox can lack the databases folder; SQLite refuses to create it itself.
@@ -284,7 +284,7 @@ class ScreenshotStorageHostTest {
         db.version=14
         ledger.close()
         ledger=LedgerStore(context,ledgerName,images)
-        assertEquals(15,ledger.readableDatabase.version)
+        assertEquals(16,ledger.readableDatabase.version)
         assertArrayEquals(bytes,ledger.screenshot(payment.id))
         images.setRetentionDays(0)
         assertNull(ledger.screenshot(payment.id))

@@ -31,6 +31,10 @@ import kotlinx.coroutines.launch
 class LedgerWebBridge(private val activity: MainActivity) {
     private val app get() = activity.ledger
 
+    private fun categoryUndoJson() = app.store.pendingCategoryUndo()?.let {
+        JSONObject().put("token",it.token).put("expiresAt",it.expiresAt)
+    } ?: JSONObject.NULL
+
     @JavascriptInterface
     fun importLegacyLedger() = onMain { activity.localDocuments.pickLegacy() }
 
@@ -63,12 +67,20 @@ class LedgerWebBridge(private val activity: MainActivity) {
 
     /** A mutation invalidates the cursor rather than mixing two different ledger views. */
     @JavascriptInterface
-    fun recordPage(month:String,search:String,direction:String,beforeAt:Long,beforeId:Long,expectedRevision:String):String = try {
+    fun recordPage(month:String,search:String,direction:String,beforeAt:Long,beforeId:Long,expectedRevision:String):String =
+        recordPageData(month,search,direction,beforeAt,beforeId,expectedRevision)
+
+    @JavascriptInterface
+    fun uncategorizedPage(month:String,direction:String,beforeAt:Long,beforeId:Long,expectedRevision:String):String =
+        recordPageData(month,"",direction,beforeAt,beforeId,expectedRevision,"")
+
+    private fun recordPageData(month:String,search:String,direction:String,beforeAt:Long,beforeId:Long,
+        expectedRevision:String,category:String?=null):String = try {
         synchronized(app.store) {
             val revision=app.revision.value.toString()
             if(expectedRevision!=revision)JSONObject().put("ok",true).put("reset",true).toString()
             else {
-                val view=LedgerReadView(app.store).records(month,search,direction=direction,beforeAt=beforeAt,beforeId=beforeId)
+                val view=LedgerReadView(app.store).records(month,search,direction=direction,category=category,beforeAt=beforeAt,beforeId=beforeId)
                     .put("summary",JSONObject()).put("month",month)
                 val result=buildSnapshot(view).put("dataRevision",revision)
                 if(app.revision.value.toString()!=revision)JSONObject().put("ok",true).put("reset",true).toString()
@@ -78,20 +90,26 @@ class LedgerWebBridge(private val activity: MainActivity) {
     } catch(_:Exception) { failure("更多账单读取失败，请重试").toString() }
 
     @JavascriptInterface
+    fun snapshotUncategorizedFirst(month:String,direction:String,known:String):String = synchronized(app.store) {
+        val revision=app.revision.value.toString()
+        snapshotViewData(month,"",200,direction,known,"").put("dataRevision",revision).toString()
+    }
+
+    @JavascriptInterface
     fun snapshotView(month:String,search:String,limit:Int,direction:String,known:String):String =
         snapshotViewData(month,search,limit,direction,known).toString()
 
-    private fun snapshotViewData(month:String,search:String,limit:Int,direction:String,known:String):JSONObject = try {
+    private fun snapshotViewData(month:String,search:String,limit:Int,direction:String,known:String,category:String?=null):JSONObject = try {
         val read=LedgerReadView(app.store)
-        val key="${app.revision.value}|$month|$search|$limit|$direction|${System.currentTimeMillis()/30_000}|${app.channels.permitted(ChannelSettings.Channel.OCR)}|${net.ankio.ledger.capture.CaptureRuntime.running}|${net.ankio.ledger.capture.ScreenCaptureService.current!=null}"
+        val key="${app.revision.value}|$month|$search|$limit|$direction|$category|${System.currentTimeMillis()/30_000}|${app.channels.permitted(ChannelSettings.Channel.OCR)}|${net.ankio.ledger.capture.CaptureRuntime.running}|${net.ankio.ledger.capture.ScreenCaptureService.current!=null}"
         if(known==key)JSONObject().put("ok",true).put("unchanged",true)
         else {
-            val view=read.records(month,search,limit=200,direction=direction)
+            val view=read.records(month,search,limit=200,direction=direction,category=category)
             // Each page is bounded, even when the caller requests more history.
             val pages=limit.coerceIn(200,1_000_000)/200
             for(page in 1 until pages) {
                 if(!view.getBoolean("hasMore"))break
-                val next=read.records(month,search,page*200,200,direction)
+                val next=read.records(month,search,page*200,200,direction,category=category)
                 val rows=next.getJSONArray("records");repeat(rows.length()){view.getJSONArray("records").put(rows.getJSONObject(it))}
                 view.put("hasMore",next.getBoolean("hasMore"))
             }
@@ -212,6 +230,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             .put("ledgerView",view?.let { JSONObject().put("hasMore",it.getBoolean("hasMore")).put("summary",it.getJSONObject("summary"))
                 .put("nextCursor",it.opt("nextCursor")?:JSONObject.NULL) }?:JSONObject.NULL)
             .put("pendingDeletion",app.store.pendingDeletion()?.let { JSONObject().put("id",it.id).put("expiresAt",it.expiresAt) }?:JSONObject.NULL)
+            .put("categoryUndo",categoryUndoJson())
             .put("records", records).put("recognitionTasks",tasks).put("channels", channels)
             .put("accounts", accounts).put("builtInCategories", builtIn).put("customCategories", custom)
             .put("captureHealth",app.captureHealth.snapshot())
@@ -281,6 +300,29 @@ class LedgerWebBridge(private val activity: MainActivity) {
     fun importBills()=onMain { activity.importBills() }
 
     @JavascriptInterface
+    fun uncategorizedRecords(month:String,direction:String,offset:Int=0):String = try {
+        checkInput(direction.isEmpty() || direction in Direction.entries.map { it.name },"收支类型无效")
+        checkInput(offset in 0..1_000_000,"分页位置无效")
+        val read=LedgerReadView(app.store)
+        val page=read.records(month,offset=offset,limit=200,direction=direction,category="")
+        val range=read.window(month)
+        val count=app.store.readableDatabase.rawQuery("SELECT COUNT(*) FROM records r WHERE state='POSTED' AND category='' AND occurred_at>=? AND occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)"+
+            if(direction.isEmpty()) "" else " AND direction=?",if(direction.isEmpty()) arrayOf(range.start.toString(),range.end.toString()) else arrayOf(range.start.toString(),range.end.toString(),direction)).use { it.moveToFirst();it.getInt(0) }
+        page.put("ok",true).put("count",count).toString()
+    } catch(_:Exception) { failure("待整理账单读取失败，请重试").toString() }
+
+    @JavascriptInterface
+    fun uncategorizedCount(month:String,direction:String):String = try {
+        checkInput(direction.isEmpty() || direction in Direction.entries.map { it.name },"收支类型无效")
+        val range=LedgerReadView(app.store).window(month)
+        val sql="SELECT COUNT(*) FROM records r WHERE state='POSTED' AND category='' AND occurred_at>=? AND occurred_at<? AND NOT EXISTS(SELECT 1 FROM record_deletions d WHERE d.record_id=r.id)"+
+            if(direction.isEmpty()) "" else " AND direction=?"
+        val args=if(direction.isEmpty()) arrayOf(range.start.toString(),range.end.toString()) else arrayOf(range.start.toString(),range.end.toString(),direction)
+        val count=app.store.readableDatabase.rawQuery(sql,args).use { it.moveToFirst();it.getInt(0) }
+        JSONObject().put("ok",true).put("count",count).toString()
+    } catch(_:Exception) { failure("待整理数量读取失败").toString() }
+
+    @JavascriptInterface
     fun categoryRecords(month:String,category:String,direction:String,offset:Int):String = try {
         checkInput(category.length<=1024,"分类无效")
         LedgerReadView(app.store).records(month,offset=offset,direction=direction,category=category).put("ok",true).toString()
@@ -305,6 +347,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
         checkInput(json.length <= MAX_INPUT_LENGTH, "账单数据过大")
         val input = JSONObject(json)
         val id = integer(input, "id", 0, MAX_SAFE_INTEGER)
+        val draftUid = if(id==0L)string(input,"draftUid",36) else null
         val taskId=if(input.has("recognitionTaskId")) integer(input,"recognitionTaskId",0,MAX_SAFE_INTEGER) else 0L
         if(taskId>0) checkInput(app.tasks.status(taskId) in setOf("FAILED","NO_BILL","CANCELLED","DUPLICATE"),"请等待识别完成，或重新打开识别记录")
         val amount = string(input, "amount", 32).trim()
@@ -317,7 +360,7 @@ class LedgerWebBridge(private val activity: MainActivity) {
             else -> throw InvalidInput("请选择收入或支出")
         }
         val merchant = string(input, "merchant", 1024).trim().ifBlank { "未填写商户" }
-        val category = string(input, "category", 1024).trim().ifBlank { "其他" }
+        val category = string(input, "category", 1024).trim()
         val occurredAt = integer(input, "occurredAt", 1, MAX_TIME)
         val note = string(input, "note", 500).trim()
         val confirmed = if (input.has("confirmDuplicate")) {
@@ -355,13 +398,14 @@ class LedgerWebBridge(private val activity: MainActivity) {
                         reliable = true, reason = "", timeExplicit = if(original!=null && occurredAt==base.bill.occurredAt)base.bill.timeExplicit else true),
                     note = note, tags = if(input.has("tags"))BillTags.decode(input.getJSONArray("tags").toString()) else base.tags),
                     selectedAccountUid=if(input.has("accountUid")&&!input.isNull("accountUid"))string(input,"accountUid",36) else null,
-                    accountSelectionSpecified=input.has("accountUid"))
+                    accountSelectionSpecified=input.has("accountUid"),draftUid=draftUid)
                 if(taskId>0) {
                     app.tasks.image(taskId)?.let { app.store.attachScreenshot(saved.id,it) }
                     app.tasks.update(taskId,"SUCCEEDED","已手动补录账单",saved.id)
                 }
                 app.changed()
-                JSONObject().put("ok", true).put("id", saved.id)
+                JSONObject().put("ok", true).put("id", saved.id).put("categoryUndo",
+                    if(original?.state==RecordState.POSTED && original.bill.category.isEmpty() && saved.bill.category.isNotEmpty())categoryUndoJson() else JSONObject.NULL)
             }
         }
         result.toString()
@@ -374,6 +418,14 @@ class LedgerWebBridge(private val activity: MainActivity) {
     } catch (_: Exception) {
         failure("保存失败，内容已保留，请重试").toString()
     }
+
+    @JavascriptInterface
+    fun undoCategory(token:String):String = try {
+        checkInput(token.length==36,"撤销凭据无效")
+        val undone=app.store.undoRecordCategory(token)
+        if(undone)app.changed()
+        JSONObject().put("ok",undone).put("error",if(undone)JSONObject.NULL else "账单已变更，无法撤销分类").toString()
+    } catch(error:Exception) { failure(error.message?:"分类撤销失败，请重试").toString() }
 
     @JavascriptInterface
     fun refundCandidates(id: Long): String = try {

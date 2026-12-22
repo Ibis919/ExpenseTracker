@@ -186,7 +186,7 @@ class ConfirmationPolicyTest {
                 val web=WebUiProbe(scenario);web.ready()
                 lateinit var bridge:LedgerWebBridge;scenario.onActivity { bridge=LedgerWebBridge(it) }
                 val prefix="曲线-${UUID.randomUUID()}"
-                fun input(day:Int,amount:String,direction:String,id:Long=0):JSONObject=JSONObject().put("id",id)
+                fun input(day:Int,amount:String,direction:String,id:Long=0):JSONObject=JSONObject().put("id",id).put("draftUid",UUID.randomUUID().toString())
                     .put("amount",amount).put("direction",direction).put("merchant",prefix).put("category","其他").put("note","")
                     .put("occurredAt",java.time.LocalDate.of(2037,2,day).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
                 for(data in listOf(input(1,"100.00","INCOME"),input(3,"25.00","EXPENSE"),input(3,"12.00","EXPENSE"))) {
