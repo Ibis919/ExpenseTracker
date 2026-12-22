@@ -146,6 +146,25 @@ class MainActivity : Activity() {
                     openPendingRecord()
                 }
             }
+            webChromeClient = object : WebChromeClient() {
+                override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                    if (result == null) return false
+                    if (isFinishing || isDestroyed) { result.cancel(); return true }
+                    val lines = message.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }
+                    val title = if (lines.size > 1) lines.first() else "请确认"
+                    val body = if (lines.size > 1) lines.drop(1).filter { it != "确定保存？" }.joinToString("\n") else message.orEmpty().trim()
+                    val sheet = MintDialog(this@MainActivity, title)
+                    sheet.content.addView(sheet.text(body, 14, MintDialog.MUTED))
+                    var answered = false
+                    sheet.action(if (title == "检查这笔账单") "保存账单" else "确定", true) {
+                        answered = true; sheet.dialog.dismiss(); result.confirm()
+                    }
+                    sheet.action("取消") { answered = true; sheet.dialog.dismiss(); result.cancel() }
+                    sheet.dialog.setOnDismissListener { if (!answered) result.cancel() }
+                    sheet.show()
+                    return true
+                }
+            }
         }
         if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         outer.addView(webView, FrameLayout.LayoutParams(-1, -1))

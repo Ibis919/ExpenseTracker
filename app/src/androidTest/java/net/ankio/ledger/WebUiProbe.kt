@@ -57,5 +57,9 @@ internal class WebUiProbe(private val scenario: ActivityScenario<MainActivity>) 
         error("WebView condition timed out ($last): $condition")
     }
 
-    fun ready() = await("window.LedgerUI && document.readyState==='complete' && document.querySelector('#month h1')")
+    fun ready() {
+        await("window.LedgerUI && document.readyState==='complete' && document.querySelector('#month h1')")
+        // Automated UI probes accept native save confirmations instead of blocking on them.
+        run("window.confirm=()=>true")
+    }
 }
