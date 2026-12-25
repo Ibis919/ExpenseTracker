@@ -48,7 +48,7 @@ class AccountsReferenceUiTest {
                 shot(app,scenario,web,"account-detail")
                 web.run("document.getElementById('account-add-bill').click();document.querySelector('#manual-type [data-type=income]').click()")
                 web.await("manualOpen && document.querySelector('#manual').classList.contains('income-entry')")
-                assertEquals("true",web.value("getComputedStyle(document.querySelector('#manual .entry-import')).display==='none'"))
+                assertEquals("true",web.value("document.querySelector('#manual .entry-import')===null"))
                 assertEquals("8",web.value("document.querySelectorAll('#category-grid button').length"))
                 web.run("document.getElementById('manual-amount').value='50.25';document.getElementById('manual-note').value='合成指定时间收入';RecordExperience.setManualAccount('${b.uid}');document.getElementById('manual-time').value=localTime($stamp);document.getElementById('manual-time').dispatchEvent(new Event('change'))")
                 shot(app,scenario,web,"income")
@@ -91,6 +91,9 @@ class AccountsReferenceUiTest {
                 web.await("document.querySelector('[data-transfer-uid]')!==null")
                 shot(app,scenario,web,"account-transfers")
                 assertEquals(1,AccountTransfers(app.store).list(a.uid).size)
+                web.run("go('import')")
+                assertEquals("true",web.value("page==='import' && document.getElementById('import').classList.contains('mobile-active') && getComputedStyle(document.getElementById('import')).display!=='none'"))
+                web.run("go('ledger')")
             }
         }finally {
             AccountTransfers(app.store).list(a.uid).forEach {AccountTransfers(app.store).delete(it.uid)}

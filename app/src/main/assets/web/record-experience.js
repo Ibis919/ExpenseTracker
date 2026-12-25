@@ -19,7 +19,6 @@ const RecordExperience=(()=>{
   $('manual-date-label').textContent=localTime(manual.occurredAt).slice(0,10)===localTime(Date.now()).slice(0,10)?'今天':localTime(manual.occurredAt).slice(5,10).replace('-','月')+'日';
   $('manual-time').value=localTime(manual.occurredAt);
   $('manual').classList.toggle('income-entry',manualType==='income');
-  document.querySelector('#manual .entry-import').hidden=manualType==='income';
   document.querySelector('#manual .entry-save').textContent='保存入账';
  }
  function setManualAccount(uid){manual.accountUid=uid;manual.accountSpecified=true;manualFields();remember()}
@@ -28,7 +27,7 @@ const RecordExperience=(()=>{
  function init(){
   if(ready)return;ready=true;
   const fields=document.createElement('div');fields.className='manual-account-time';fields.innerHTML=`<button id="manual-account" type="button"></button><label class="manual-date" for="manual-time">${icon('calendar-days')}<span id="manual-date-label">今天</span>${icon('chevron-down')}<input id="manual-time" type="datetime-local" aria-label="收入或支出交易时间"/></label>`;
-  document.querySelector('#manual .entry-import').before(fields);
+  document.querySelector('#manual #category-grid').before(fields);
   $('manual-account').onclick=()=>AccountExperience.choose(manualType==='income'?'选择存入账户':'选择支出账户',manual.accountUid,uid=>setManualAccount(uid));
   $('manual-time').onchange=()=>{const time=new Date($('manual-time').value).getTime();if(Number.isFinite(time)){manual.occurredAt=time;manualFields();remember()}};
   document.querySelectorAll('#manual-type button').forEach(b=>b.addEventListener('click',()=>manualFields()));
