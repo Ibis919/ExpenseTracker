@@ -1,5 +1,5 @@
 {
-  "version": "0.14.21",
-  "notes": "新增先记后补：金额和项目名称即可保存，分类可稍后补；首页待整理查看未分类账单，补分类后支持撤销；未分类独立统计并与 CSV 兼容；同一草稿重试不会重复入账。",
-  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.21/JiYiBi-0.14.21-arm64.apk"
+  "version": "0.14.22",
+  "notes": "手动记账页移除 AI 截图导入卡片，滑动分类区自动收起计算器键盘，等号移至键盘右下角且保存入账改为键盘下方独立整行。",
+  "apkUrl": "https://github.com/Ibis919/ExpenseTracker/releases/download/v0.14.22/JiYiBi-0.14.22-arm64.apk"
 }
