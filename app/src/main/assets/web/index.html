@@ -421,6 +421,10 @@
        <button aria-label="清空金额" onclick="clearManualAmount()" type="button">
         ×
        </button>
+       <button aria-controls="manual-keyboard" aria-expanded="true" aria-label="显示键盘" hidden id="manual-keyboard-toggle" type="button">
+        <i aria-hidden="true" class="fa-solid fa-keyboard">
+        </i>
+       </button>
       </div>
       <label class="entry-note manual-note">
        <input aria-label="项目名称" id="manual-project" maxlength="120" placeholder="项目名称（必填）"/>
@@ -431,23 +435,6 @@
         0/500
        </span>
       </label>
-     </section>
-     <section class="entry-import">
-      <button aria-label="导入支付截图" onclick="newDraft();go('import');pickImage()" type="button">
-       <i aria-hidden="true" class="fa-solid fa-image">
-       </i>
-      </button>
-      <div>
-       <b>
-        AI 智能识别：导入账单截图
-       </b>
-       <small>
-        选择单笔账单，识别后核对入账
-       </small>
-      </div>
-      <span class="chevron">
-       ›
-      </span>
      </section>
      <div class="entry-categories category-grid" id="category-grid">
      </div>
@@ -470,8 +457,8 @@
       <button aria-label="0" class="calc-zero" data-calc="0" type="button">0</button>
       <button aria-label="小数点" data-calc="." type="button">.</button>
       <button aria-label="等于" class="calc-equals" data-calc="equals" type="button">=</button>
-      <button aria-label="保存入账" class="entry-save save-button calc-save" type="submit">保存入账</button>
      </div>
+     <button aria-label="保存入账" class="entry-save save-button" type="submit">保存入账</button>
     </form>
    </section>
    <section aria-label="统计" class="screen app screen-stats" id="stats">

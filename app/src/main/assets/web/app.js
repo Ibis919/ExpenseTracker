@@ -46,7 +46,7 @@ function channelSums(totals){
 function loadedCategories(type){return ledgerView?.summary?.categories?.filter(r=>r.direction===(type==='income'?'INCOME':'EXPENSE'))||categoryTotals(monthRecords().filter(r=>r.direction===(type==='income'?'INCOME':'EXPENSE')))}
 function remember(){try{native?.remember(JSON.stringify(getState()))}catch(_){}}
 function getState(){return {page,uncategorizedMode,recordPanel:recordPanelOpen,manualPanel:manualOpen,accountDetail:AccountExperience.state(),manualSelection:RecordExperience.state(),month,filter,billReport:BillReportUI.state(),editorBaseline,draft:draft?{...draft,...readDraft()}:null,previewUrl,manual:{draftUid:manualDraftUid,started:manualStarted,amount:$('manual-amount').value,project:$('manual-project').value,note:$('manual-note').value,type:manualType,category:manualCategory},statsType,rankingType,assetsHidden}}
-function go(id){closeSheet(false);if(manualOpen||manualClosing)closeManual(false);if(recordPanelOpen||recordPanelClosing)closeRecordPanel(false);if(id!=='ledger'&&searching)setSearchOpen(false,false);page=id;document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('mobile-active',s.id===id));if(id==='ledger')MonthlyBudget.open();if(id==='import'&&!draft)newDraft();if(id==='manual'){drawCategories();RecordExperience.manualFields()}if(id==='stats')drawStats();if(id==='assets')drawAssets();if(id==='account-detail')AccountExperience.renderDetail();remember()}
+function go(id){closeSheet(false);if(manualOpen||manualClosing)closeManual(false);if(recordPanelOpen||recordPanelClosing)closeRecordPanel(false);if(id!=='ledger'&&searching)setSearchOpen(false,false);page=id;document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('mobile-active',s.id===id));if(id==='ledger')MonthlyBudget.open();if(id==='import'&&!draft)newDraft();if(id==='manual'){drawCategories();RecordExperience.manualFields();showManualKeyboard()}if(id==='stats')drawStats();if(id==='assets')drawAssets();if(id==='account-detail')AccountExperience.renderDetail();remember()}
 function categoryStyle(r){return [iconForCategory(r.category),r.direction==='INCOME'?'pink':/交通|停车|高速/.test(r.category)?'blue':/购物|服饰|日用/.test(r.category)?'orange':'green']}
 function ledgerIcon(r,pending=false){
  const wechat=r.paymentProvider==='wechat'&&['','其他','其他收入'].includes(String(r.category||'').trim());
@@ -438,17 +438,28 @@ document.querySelectorAll('i').forEach(i=>i.setAttribute('aria-hidden','true'));
 let manualType='expense',manualCategory='餐饮',statsType='expense',rankingType='expense',assetsHidden=false,statsSummary=null;
 const chartColors=['#48b99c','#87baff','#a6d0ff','#a8e4d6','#c5b9ff','#d9deeb'];
 function categoryOptions(){return [['未分类 · 稍后再选',''],...(manualType==='income'?incomeCategories:expenseCategories),...(customCategories[manualType]||[]).map(name=>[name,'tag'])]}
+// The keypad is shown by default; scrolling the category grid collapses it and the amount card brings it back.
+function showManualKeyboard(){
+ const keyboard=$('manual-keyboard');if(!keyboard)return;
+ $('manual').classList.remove('keyboard-hidden');keyboard.hidden=false;
+ const toggle=$('manual-keyboard-toggle');if(toggle){toggle.hidden=true;toggle.setAttribute('aria-expanded','true')}
+}
+function hideManualKeyboard(){
+ const keyboard=$('manual-keyboard');if(!keyboard||keyboard.hidden)return;
+ $('manual').classList.add('keyboard-hidden');keyboard.hidden=true;
+ const toggle=$('manual-keyboard-toggle');if(toggle){toggle.hidden=false;toggle.setAttribute('aria-expanded','false')}
+}
 function beginManual(reset=true){
  if(manualOpen)return;if(manualClosing)closeManual(false);closeSheet(false);if(recordPanelOpen)closeRecordPanel(false);
  reset=reset&&!manualStarted;
  if(reset){manualDraftUid=newDraftUid();manualType='expense';manualCategory='';calcExpression='';$('manual-form').reset();$('manual-note-count').textContent='0/500'}else syncManualExpression();manualStarted=true;drawCategories();
  manualReturnControl=lastControl;manualAnchor=clickOrigin()||capsuleBounds();manualHome=document.createComment('manual-home');$('manual').before(manualHome);$('manual-panel').querySelector('.manual-panel-content').append($('manual'));
  RecordExperience.manualFields(reset);manualOpen=true;$('manual-panel').hidden=false;$('manual-shade').hidden=false;PanelFocus.activate($('manual-panel'),manualReturnControl);
- FluidMotion.run($('manual-panel'),manualAnchor,false,()=>{$('manual-panel').focus({preventScroll:true})},$('manual-shade'));remember();
+ FluidMotion.run($('manual-panel'),manualAnchor,false,()=>{$('manual-panel').focus({preventScroll:true})},$('manual-shade'));showManualKeyboard();remember();
 }
 function closeManual(animate=true){
  if(!manualOpen&&!manualClosing)return;manualOpen=false;manualClosing=true;
- const finish=()=>{FluidMotion.stop($('manual-panel'));$('manual-panel').hidden=true;$('manual-shade').hidden=true;if(manualHome){manualHome.replaceWith($('manual'));manualHome=null}manualClosing=false;PanelFocus.release($('manual-panel'));remember()};
+ const finish=()=>{FluidMotion.stop($('manual-panel'));$('manual-panel').hidden=true;$('manual-shade').hidden=true;if(manualHome){manualHome.replaceWith($('manual'));manualHome=null}manualClosing=false;PanelFocus.release($('manual-panel'));showManualKeyboard();remember()};
  if(animate)FluidMotion.run($('manual-panel'),manualAnchor,true,finish,$('manual-shade'));else finish();
 }
 $('manual-shade').onclick=()=>closeManual();
@@ -506,11 +517,18 @@ function manualKey(key){
 
 function drawCategories(){const options=categoryOptions();if(manualCategory&&!options.some(c=>c[0]===manualCategory))manualCategory='';$('category-grid').innerHTML=options.map(([name,icon])=>`<button type="button" class="category-choice ${name===manualCategory||(!icon&&!manualCategory)?'active':''}" data-category="${escapeText(icon?name:'')}" aria-pressed="${name===manualCategory||(!icon&&!manualCategory)}"><span><i class="fa-solid fa-${icon||'clock'}" aria-hidden="true"></i></span>${escapeText(name)}</button>`).join('');$('category-grid').querySelectorAll('button').forEach(b=>b.onclick=()=>{manualCategory=b.dataset.category;drawCategories();remember()});document.querySelectorAll('#manual-type button').forEach(b=>b.classList.toggle('active',b.dataset.type===manualType))}
 
-document.querySelectorAll('#manual-type button').forEach(b=>b.onclick=()=>{manualType=b.dataset.type;manualCategory='';drawCategories();remember()});
+document.querySelectorAll('#manual-type button').forEach(b=>b.onclick=()=>{manualType=b.dataset.type;manualCategory='';drawCategories();showManualKeyboard();remember()});
 
 $('manual-form').oninput=()=>{syncManualExpression();$('manual-note-count').textContent=$('manual-note').value.length+'/500';remember()};
 
 $('manual-keyboard').querySelectorAll('[data-calc]').forEach(button=>{button.onclick=()=>manualKey(button.dataset.calc)});
+const categoryGrid=$('category-grid');let categoryTouchStart=null;
+categoryGrid.addEventListener('touchstart',e=>{const t=e.touches&&e.touches[0];categoryTouchStart=t?{x:t.clientX,y:t.clientY}:null},{passive:true});
+categoryGrid.addEventListener('touchmove',e=>{const t=e.touches&&e.touches[0];if(!t||!categoryTouchStart)return;if(Math.hypot(t.clientX-categoryTouchStart.x,t.clientY-categoryTouchStart.y)>8)hideManualKeyboard()},{passive:true});
+categoryGrid.addEventListener('wheel',e=>{if(e.deltaY!==0)hideManualKeyboard()},{passive:true});
+categoryGrid.addEventListener('scroll',()=>{if(categoryGrid.scrollHeight>categoryGrid.clientHeight)hideManualKeyboard()},{passive:true});
+$('manual').querySelector('.manual-amount').addEventListener('click',()=>showManualKeyboard());
+$('manual-keyboard-toggle').addEventListener('click',e=>{e.stopPropagation();showManualKeyboard()});
 $('manual-form').onsubmit=e=>{
  e.preventDefault();
  // A pending expression is resolved here too, so 保存入账 never stores arithmetic text.
@@ -523,7 +541,7 @@ $('manual-form').onsubmit=e=>{
  if(!window.confirm(saveSummary({amount,merchant,category,direction:manualType==='income'?'INCOME':'EXPENSE',occurredAt:values.occurredAt})))return;
  manualSaving=true;remember();
  try{const result=JSON.parse(native.save(JSON.stringify({id:0,draftUid:manualDraftUid,amount,direction:manualType==='income'?'INCOME':'EXPENSE',merchant,category,...values,note:$('manual-note').value,confirmDuplicate:false})));if(!result.ok){notify(result.error||'保存失败，内容已保留');return}
-  month=localMonth(values.occurredAt);filter=manualType;manualStarted=false;manualDraftUid=newDraftUid();calcExpression='';$('manual-form').reset();$('manual-note-count').textContent='0/500';refresh();go('ledger');notify(category?'已保存':'已保存，分类稍后补也可以');
+  month=localMonth(values.occurredAt);filter=manualType;manualStarted=false;manualDraftUid=newDraftUid();calcExpression='';$('manual-form').reset();$('manual-note-count').textContent='0/500';showManualKeyboard();refresh();go('ledger');notify(category?'已保存':'已保存，分类稍后补也可以');
  }catch(_){notify('保存失败，内容已保留，请重试')}finally{manualSaving=false}
 };
 $('manage-category').onclick=()=>{showSheet('管理分类',`<label class="sheet-copy" for="new-category-name">新增${manualType==='income'?'收入':'支出'}分类</label><input class="month-input" id="new-category-name" maxlength="20" placeholder="分类名称"/><div class="sheet-actions"><button onclick="closeSheet()">取消</button><button class="primary" id="save-category">添加分类</button></div><div id="custom-category-list"></div>`);$('save-category').onclick=()=>{const name=$('new-category-name').value.trim();if(!name){notify('请输入分类名称');return}if(!native){notify('请在 Android 应用中管理分类');return}const result=JSON.parse(native.addCategory(name,manualType));if(!result.ok){notify(result.error||'添加失败');return}manualCategory=name;refresh();drawCategories();closeSheet();remember()};$('custom-category-list').innerHTML=(customCategories[manualType]||[]).map(name=>`<div class="sheet-row"><span>${escapeText(name)}</span><button data-remove-category="${escapeText(name)}">删除</button></div>`).join('');$('custom-category-list').querySelectorAll('button').forEach(b=>b.onclick=()=>{const result=JSON.parse(native.deleteCategory(b.dataset.removeCategory,manualType));if(result.ok){refresh();drawCategories();closeSheet()}else notify(result.error||'删除失败')})};
