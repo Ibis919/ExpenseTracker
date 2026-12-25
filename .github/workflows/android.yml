@@ -53,6 +53,7 @@ jobs:
           node scripts/check-ledger-search.cjs
           node scripts/check-fluid-continuity.cjs
           node scripts/check-fluid-panels.cjs
+          node scripts/check-manual-entry-layout.cjs
 
   verify:
     runs-on: ubuntu-24.04
